@@ -1,0 +1,153 @@
+{
+  "engine": "ollama",
+  "model": "qwen3.5:9b",
+  "prefill": [
+    {
+      "prefill_tokens": 4183,
+      "prefill_s": 6.922352,
+      "ttft_s": 6.922353,
+      "ttft_client_s": 6.939820292056538,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.001300875,
+      "wall_s": 6.940031042089686,
+      "chars": 14000
+    },
+    {
+      "prefill_tokens": 14617,
+      "prefill_s": 27.026338,
+      "ttft_s": 27.026339,
+      "ttft_client_s": 27.063481624936685,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.002394166,
+      "wall_s": 27.06399491697084,
+      "chars": 56000
+    },
+    {
+      "prefill_tokens": 32483,
+      "prefill_s": 70.398454,
+      "ttft_s": 70.398455,
+      "ttft_client_s": 70.53540183301084,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.003275875,
+      "wall_s": 70.53689483297057,
+      "chars": 112000
+    }
+  ],
+  "agent": {
+    "ollama": {
+      "turns": [
+        {
+          "prefill_tokens": 19792,
+          "prefill_s": 37.055699,
+          "ttft_s": 37.10543089855072,
+          "ttft_client_s": 37.12332020897884,
+          "gen_tokens": 69,
+          "gen_tps": 20.10781870674087,
+          "load_s": 0.003926416,
+          "wall_s": 40.55605841695797,
+          "turn": 0
+        },
+        {
+          "prefill_tokens": 21822,
+          "prefill_s": 4.459572,
+          "ttft_s": 4.507064319444444,
+          "ttft_client_s": 4.526376250083558,
+          "gen_tokens": 72,
+          "gen_tps": 21.05603625381531,
+          "load_s": 0.002847917,
+          "wall_s": 7.947138583054766,
+          "turn": 1
+        },
+        {
+          "prefill_tokens": 24299,
+          "prefill_s": 5.655483,
+          "ttft_s": 5.704230855072464,
+          "ttft_client_s": 5.729062625090592,
+          "gen_tokens": 69,
+          "gen_tps": 20.51372308614396,
+          "load_s": 0.002279375,
+          "wall_s": 9.094291334040463,
+          "turn": 2
+        },
+        {
+          "prefill_tokens": 26715,
+          "prefill_s": 5.66167,
+          "ttft_s": 5.708725891891892,
+          "ttft_client_s": 5.743544582976028,
+          "gen_tokens": 37,
+          "gen_tps": 21.251323900042962,
+          "load_s": 0.002327791,
+          "wall_s": 7.486403707996942,
+          "turn": 3
+        },
+        {
+          "prefill_tokens": 28919,
+          "prefill_s": 5.310004,
+          "ttft_s": 5.358738015384615,
+          "ttft_client_s": 5.401300083962269,
+          "gen_tokens": 65,
+          "gen_tps": 20.51954865832142,
+          "load_s": 0.002598958,
+          "wall_s": 8.570584209053777,
+          "turn": 4
+        },
+        {
+          "prefill_tokens": 31335,
+          "prefill_s": 5.850307,
+          "ttft_s": 5.901454518518518,
+          "ttft_client_s": 5.940185875049792,
+          "gen_tokens": 54,
+          "gen_tps": 19.551290638624806,
+          "load_s": 0.002371708,
+          "wall_s": 8.70470825000666,
+          "turn": 5
+        }
+      ],
+      "session_s": 82.3651076250244
+    }
+  },
+  "decode": {
+    "prefill_tokens": 50,
+    "prefill_s": 0.19679,
+    "ttft_s": 0.24296684375,
+    "ttft_client_s": 0.2501690409844741,
+    "gen_tokens": 512,
+    "gen_tps": 21.65587594972859,
+    "load_s": 0.0021225,
+    "wall_s": 23.892916249926202
+  },
+  "info": {
+    "version": "0.40.19",
+    "ps": [
+      {
+        "name": "qwen3.5:9b",
+        "model": "qwen3.5:9b",
+        "size": 6221893467,
+        "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+        "details": {
+          "parent_model": "",
+          "format": "gguf",
+          "family": "qwen35",
+          "families": [
+            "qwen35"
+          ],
+          "parameter_size": "9.0B",
+          "quantization_level": "Q4_K_M"
+        },
+        "expires_at": "2026-12-22T13:20:46.469306+01:00",
+        "size_vram": 6221893467,
+        "context_length": 65536,
+        "runner": "llamacpp"
+      }
+    ]
+  },
+  "machine": {
+    "chip": "Apple M5 Pro",
+    "ram_gb": 48,
+    "macos": "26.5.1"
+  },
+  "timestamp": "2026-12-22T13:05:46"
+}

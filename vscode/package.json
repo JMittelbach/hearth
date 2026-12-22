@@ -1,0 +1,52 @@
+{
+  "name": "hearth",
+  "displayName": "Hearth",
+  "description": "A local coding agent for your Mac, powered by MLX",
+  "version": "0.2.0",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "https://github.com/JMittelbach/hearth" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["AI", "Other"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "hearth", "title": "Hearth", "icon": "media/hearth.svg" }]
+    },
+    "views": {
+      "hearth": [{ "type": "webview", "id": "hearth.chat", "name": "Agent" }]
+    },
+    "commands": [
+      { "command": "hearth.open", "title": "Open in Editor", "category": "Hearth", "icon": "$(link-external)" },
+      { "command": "hearth.newSession", "title": "New Chat", "category": "Hearth", "icon": "$(add)" },
+      { "command": "hearth.agents", "title": "Agents", "category": "Hearth" },
+      { "command": "hearth.settings", "title": "Settings", "category": "Hearth" },
+      { "command": "hearth.addSelection", "title": "Send Selection to Hearth", "category": "Hearth" },
+      { "command": "hearth.openBrowser", "title": "Open in Browser", "category": "Hearth" },
+      { "command": "hearth.start", "title": "Start Service", "category": "Hearth" },
+      { "command": "hearth.reload", "title": "Reload", "category": "Hearth", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "editor/context": [{ "command": "hearth.addSelection", "when": "editorHasSelection", "group": "9_hearth" }],
+      "view/title": [
+        { "command": "hearth.open", "when": "view == hearth.chat", "group": "navigation" },
+        { "command": "hearth.openBrowser", "when": "view == hearth.chat", "group": "1_hearth@1" },
+        { "command": "hearth.reload", "when": "view == hearth.chat", "group": "1_hearth@2" }
+      ]
+    },
+    "keybindings": [
+      { "command": "hearth.addSelection", "key": "cmd+alt+l", "when": "editorHasSelection" }
+    ],
+    "configuration": {
+      "title": "Hearth",
+      "properties": {
+        "hearth.url": {
+          "type": "string",
+          "default": "http://127.0.0.1:7878",
+          "description": "Address of the local Hearth service"
+        }
+      }
+    }
+  }
+}

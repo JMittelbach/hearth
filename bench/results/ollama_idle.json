@@ -1,0 +1,153 @@
+{
+  "engine": "ollama",
+  "model": "qwen3.5:9b",
+  "prefill": [
+    {
+      "prefill_tokens": 4185,
+      "prefill_s": 7.036423,
+      "ttft_s": 7.036424,
+      "ttft_client_s": 7.053412125096656,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.001490167,
+      "wall_s": 7.053614000091329,
+      "chars": 14000
+    },
+    {
+      "prefill_tokens": 14620,
+      "prefill_s": 26.469494,
+      "ttft_s": 26.469495000000002,
+      "ttft_client_s": 26.507539125042967,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.001780334,
+      "wall_s": 26.508107542060316,
+      "chars": 56000
+    },
+    {
+      "prefill_tokens": 32487,
+      "prefill_s": 65.987393,
+      "ttft_s": 65.987394,
+      "ttft_client_s": 66.08684212493245,
+      "gen_tokens": 1,
+      "gen_tps": 1000000.0,
+      "load_s": 0.002897875,
+      "wall_s": 66.08821791701484,
+      "chars": 112000
+    }
+  ],
+  "agent": {
+    "ollama": {
+      "turns": [
+        {
+          "prefill_tokens": 19789,
+          "prefill_s": 37.295764,
+          "ttft_s": 37.34163866666667,
+          "ttft_client_s": 37.36212333396543,
+          "gen_tokens": 69,
+          "gen_tps": 21.798523513340697,
+          "load_s": 0.002580167,
+          "wall_s": 40.52867925004102,
+          "turn": 0
+        },
+        {
+          "prefill_tokens": 21819,
+          "prefill_s": 4.481573,
+          "ttft_s": 4.526691357142857,
+          "ttft_client_s": 4.5475819170242175,
+          "gen_tokens": 70,
+          "gen_tps": 22.163927574617237,
+          "load_s": 0.002281666,
+          "wall_s": 7.707085042027757,
+          "turn": 1
+        },
+        {
+          "prefill_tokens": 24294,
+          "prefill_s": 5.608386,
+          "ttft_s": 5.653853471698113,
+          "ttft_client_s": 5.68159116699826,
+          "gen_tokens": 53,
+          "gen_tps": 21.993745476758008,
+          "load_s": 0.002239,
+          "wall_s": 8.09277458395809,
+          "turn": 2
+        },
+        {
+          "prefill_tokens": 26694,
+          "prefill_s": 5.567163,
+          "ttft_s": 5.613044533333333,
+          "ttft_client_s": 5.644497208995745,
+          "gen_tokens": 60,
+          "gen_tps": 21.795261129023586,
+          "load_s": 0.002885167,
+          "wall_s": 8.398920791922137,
+          "turn": 3
+        },
+        {
+          "prefill_tokens": 28921,
+          "prefill_s": 5.541833,
+          "ttft_s": 5.588139849999999,
+          "ttft_client_s": 5.62747391697485,
+          "gen_tokens": 40,
+          "gen_tps": 21.595077186204634,
+          "load_s": 0.00269225,
+          "wall_s": 7.481417709030211,
+          "turn": 4
+        },
+        {
+          "prefill_tokens": 31312,
+          "prefill_s": 5.867859,
+          "ttft_s": 5.916616707317074,
+          "ttft_client_s": 7.911968708969653,
+          "gen_tokens": 41,
+          "gen_tps": 20.509577972913352,
+          "load_s": 0.002257417,
+          "wall_s": 7.95770312496461,
+          "turn": 5
+        }
+      ],
+      "session_s": 80.17293095798232
+    }
+  },
+  "decode": {
+    "prefill_tokens": 50,
+    "prefill_s": 0.196608,
+    "ttft_s": 0.239733986328125,
+    "ttft_client_s": 0.2481596249854192,
+    "gen_tokens": 512,
+    "gen_tps": 23.18787545846438,
+    "load_s": 0.002002333,
+    "wall_s": 22.328897665953264
+  },
+  "info": {
+    "version": "0.40.19",
+    "ps": [
+      {
+        "name": "qwen3.5:9b",
+        "model": "qwen3.5:9b",
+        "size": 6490633010,
+        "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+        "details": {
+          "parent_model": "",
+          "format": "gguf",
+          "family": "qwen35",
+          "families": [
+            "qwen35"
+          ],
+          "parameter_size": "9.0B",
+          "quantization_level": "Q4_K_M"
+        },
+        "expires_at": "2026-12-22T13:31:01.209322+01:00",
+        "size_vram": 6490633010,
+        "context_length": 65536,
+        "runner": "llamacpp"
+      }
+    ]
+  },
+  "machine": {
+    "chip": "Apple M5 Pro",
+    "ram_gb": 48,
+    "macos": "26.5.1"
+  },
+  "timestamp": "2026-12-22T13:16:01"
+}

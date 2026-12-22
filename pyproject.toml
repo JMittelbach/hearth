@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hearth"
+version = "0.2.0"
+description = "A local coding agent for your Mac, powered by MLX"
+requires-python = ">=3.10"
+dependencies = ["mlx-lm>=0.32.2,<0.33"]
+
+[project.scripts]
+hearth = "hearth.cli:main"
+
+[tool.setuptools]
+packages = ["hearth", "hearth.web"]
+
+[tool.setuptools.package-data]
+"hearth.web" = ["*.html", "*.js", "*.css", "*.svg"]

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320" role="img" aria-labelledby="title desc">
+<title id="title">Hearth interface previews</title>
+<desc id="desc">Three schematic previews. Compact activity: after a turn, all steps fold into one line such as worked for 14 seconds, edited 2 files, followed by the answer and a card listing the changed files. Message queue: messages typed while Hearth works wait in a short queue above the composer and can be sent right away. Context window: token use rises during a long session and drops to about 35 percent each time it reaches 80 percent and Hearth compacts the chat.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif;fill:#edf0f5}.title{font-size:20px;font-weight:700}.note{font-size:14px;fill:#b9c1cf}.ui{font-size:14px;fill:#b9c1cf}.uib{font-size:14px;font-weight:700}.tiny{font-size:12px;fill:#b9c1cf}</style>
+<path fill="#12151b" d="M12 0h976v6h6v6h6v296h-6v6h-6v6H12v-6h-6v-6H0V12h6v-6h6z"/>
+<g shape-rendering="crispEdges">
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 22h288v4h4v4h4v232h-4v4h-4v4H32v-4h-4v-4H24V30h4v-4h4z"/>
+<rect x="32" y="22" width="40" height="4" fill="#a78bfa"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M356 22h288v4h4v4h4v232h-4v4h-4v4H356v-4h-4v-4H348V30h4v-4h4z"/>
+<rect x="356" y="22" width="40" height="4" fill="#cdb0ff"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M680 22h288v4h4v4h4v232h-4v4h-4v4H680v-4h-4v-4H672V30h4v-4h4z"/>
+<rect x="680" y="22" width="40" height="4" fill="#6a3fe0"/>
+<path fill="#2a2f3a" d="M148 76h156v2h2v2h2v20h-2v2h-2v2H148v-2h-2v-2H144V80h2v-2h2z"/>
+<rect x="158" y="87" width="120" height="6" fill="#6c7382"/>
+<rect x="44" y="124" width="2" height="2" fill="#a78bfa"/><rect x="44" y="126" width="4" height="2" fill="#a78bfa"/><rect x="44" y="128" width="6" height="2" fill="#a78bfa"/><rect x="44" y="130" width="4" height="2" fill="#a78bfa"/><rect x="44" y="132" width="2" height="2" fill="#a78bfa"/>
+<rect x="44" y="154" width="248" height="6" fill="#454c5a"/>
+<rect x="44" y="168" width="222" height="6" fill="#454c5a"/>
+<rect x="44" y="182" width="150" height="6" fill="#454c5a"/>
+<path fill="#17191e" stroke="#3b4352" stroke-width="2" d="M48 202h256v2h2v2h2v42h-2v2h-2v2H48v-2h-2v-2H44V206h2v-2h2z"/>
+<rect x="58" y="236" width="96" height="5" fill="#454c5a"/>
+<rect x="166" y="236" width="64" height="5" fill="#454c5a"/>
+<rect x="368" y="80" width="2" height="2" fill="#a78bfa"/><rect x="372" y="80" width="2" height="2" fill="#a78bfa"/><rect x="376" y="80" width="2" height="2" fill="#a78bfa"/>
+<rect x="384" y="80" width="150" height="6" fill="#454c5a"/>
+<rect x="368" y="94" width="236" height="6" fill="#454c5a"/>
+<rect x="368" y="108" width="120" height="6" fill="#454c5a"/>
+<path fill="#17191e" stroke="#3b4352" stroke-width="2" d="M372 146h256v2h2v2h2v16h-2v2h-2v2H372v-2h-2v-2H368V150h2v-2h2z"/>
+<rect x="378" y="155" width="6" height="6" fill="#cdb0ff"/>
+<rect x="392" y="156" width="150" height="5" fill="#6c7382"/>
+<rect x="614" y="153" width="2" height="2" fill="#a78bfa"/><rect x="612" y="155" width="6" height="2" fill="#a78bfa"/><rect x="610" y="157" width="2" height="2" fill="#a78bfa"/><rect x="614" y="157" width="2" height="2" fill="#a78bfa"/><rect x="618" y="157" width="2" height="2" fill="#a78bfa"/><rect x="614" y="159" width="2" height="2" fill="#a78bfa"/><rect x="614" y="161" width="2" height="2" fill="#a78bfa"/>
+<path fill="#17191e" stroke="#3b4352" stroke-width="2" d="M372 174h256v2h2v2h2v16h-2v2h-2v2H372v-2h-2v-2H368V178h2v-2h2z"/>
+<rect x="378" y="183" width="6" height="6" fill="#6c7382"/>
+<rect x="392" y="184" width="104" height="5" fill="#6c7382"/>
+<rect x="614" y="181" width="2" height="2" fill="#a78bfa"/><rect x="612" y="183" width="6" height="2" fill="#a78bfa"/><rect x="610" y="185" width="2" height="2" fill="#a78bfa"/><rect x="614" y="185" width="2" height="2" fill="#a78bfa"/><rect x="618" y="185" width="2" height="2" fill="#a78bfa"/><rect x="614" y="187" width="2" height="2" fill="#a78bfa"/><rect x="614" y="189" width="2" height="2" fill="#a78bfa"/>
+<path fill="#17191e" stroke="#a78bfa" stroke-width="2" d="M372 208h256v2h2v2h2v36h-2v2h-2v2H372v-2h-2v-2H368V212h2v-2h2z"/>
+<rect x="382" y="221" width="110" height="6" fill="#454c5a"/>
+<path fill="#6a3fe0" d="M602 224h16v2h2v2h2v12h-2v2h-2v2H602v-2h-2v-2H598V228h2v-2h2z"/>
+<rect x="609" y="229" width="2" height="2" fill="#edf0f5"/><rect x="607" y="231" width="6" height="2" fill="#edf0f5"/><rect x="605" y="233" width="2" height="2" fill="#edf0f5"/><rect x="609" y="233" width="2" height="2" fill="#edf0f5"/><rect x="613" y="233" width="2" height="2" fill="#edf0f5"/><rect x="609" y="235" width="2" height="2" fill="#edf0f5"/><rect x="609" y="237" width="2" height="2" fill="#edf0f5"/>
+<path d="M700 84V244H956" fill="none" stroke="#788395" stroke-width="2"/>
+<path d="M702 124H952" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M702 192H952" fill="none" stroke="#3b4352" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M708 232H726V214H744V199H762V178H780V162H798V142H816V124V192H834V174H852V154H870V136H888V124V192H906V176H924" fill="none" stroke="#17191e" stroke-width="7"/>
+<path d="M708 232H726V214H744V199H762V178H780V162H798V142H816V124V192H834V174H852V154H870V136H888V124V192H906V176H924" fill="none" stroke="#cdb0ff" stroke-width="3"/>
+<rect x="812" y="188" width="8" height="8" fill="#f1e9ff"/>
+<rect x="884" y="188" width="8" height="8" fill="#f1e9ff"/>
+</g>
+<text x="44" y="58" class="title">Compact activity</text>
+<text x="368" y="58" class="title">Message queue</text>
+<text x="692" y="58" class="title">Context window</text>
+<text x="60" y="135" class="ui">Worked for 14 s · edited 2 files</text>
+<text x="58" y="225" class="uib">2 files changed</text>
+<text x="226" y="225" class="uib" style="fill:#73c991">+12</text>
+<text x="262" y="225" class="uib" style="fill:#f48771">−3</text>
+<text x="368" y="136" class="tiny">2 queued · sent when Hearth is done</text>
+<text x="954" y="118" class="tiny" text-anchor="end">80 %</text>
+<text x="954" y="186" class="tiny" text-anchor="end">35 %</text>
+<text x="824" y="214" class="tiny">compacted</text>
+<text x="500" y="300" class="note" text-anchor="middle">schematic previews</text>
+</svg>

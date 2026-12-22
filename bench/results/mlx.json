@@ -1,0 +1,233 @@
+{
+  "engine": "mlx",
+  "model": "mlx-community/Qwen3.5-9B-4bit",
+  "prefill_step": 2048,
+  "load_s": 1.6848663339624181,
+  "prefill": [
+    {
+      "prompt_tokens": 4182,
+      "prefill_tokens": 4182,
+      "prefill_s": 5.170395915978588,
+      "snapshot_s": 0.0,
+      "ttft_s": 5.244254958000965,
+      "gen_tokens": 1,
+      "gen_tps": 30151.441390276348,
+      "peak_mem_gb": 6.77526994,
+      "wall_s": 5.2533316250192,
+      "chars": 14000
+    },
+    {
+      "prompt_tokens": 14618,
+      "prefill_tokens": 14618,
+      "prefill_s": 19.350832415977493,
+      "snapshot_s": 0.0,
+      "ttft_s": 19.401907708030194,
+      "gen_tokens": 1,
+      "gen_tps": 32741.7710116865,
+      "peak_mem_gb": 7.110863412,
+      "wall_s": 19.41076158301439,
+      "chars": 56000
+    },
+    {
+      "prompt_tokens": 32482,
+      "prefill_tokens": 32482,
+      "prefill_s": 44.597638083971106,
+      "snapshot_s": 0.0,
+      "ttft_s": 44.77633424999658,
+      "gen_tokens": 1,
+      "gen_tps": 13897.007011651573,
+      "peak_mem_gb": 7.653780012,
+      "wall_s": 44.784179999958724,
+      "chars": 112000
+    }
+  ],
+  "agent": {
+    "naive": {
+      "turns": [
+        {
+          "prompt_tokens": 19794,
+          "prefill_tokens": 19794,
+          "prefill_s": 25.740869916975498,
+          "snapshot_s": 0.0,
+          "ttft_s": 25.842827833024785,
+          "gen_tokens": 70,
+          "gen_tps": 32.33650536861037,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 28.02215591701679,
+          "turn": 0,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 21829,
+          "prefill_tokens": 21829,
+          "prefill_s": 28.99722274998203,
+          "snapshot_s": 0.0,
+          "ttft_s": 29.094362000003457,
+          "gen_tokens": 49,
+          "gen_tps": 34.28876228712258,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 30.5359340000432,
+          "turn": 1,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 24287,
+          "prefill_tokens": 24287,
+          "prefill_s": 32.508645540918224,
+          "snapshot_s": 0.0,
+          "ttft_s": 32.61766954092309,
+          "gen_tokens": 39,
+          "gen_tps": 35.65712385061849,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 33.72465183294844,
+          "turn": 2,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 26677,
+          "prefill_tokens": 26677,
+          "prefill_s": 36.21464608400129,
+          "snapshot_s": 0.0,
+          "ttft_s": 36.27880800003186,
+          "gen_tokens": 47,
+          "gen_tps": 29.82997469688761,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 37.86685662495438,
+          "turn": 3,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 28895,
+          "prefill_tokens": 28895,
+          "prefill_s": 39.37056549999397,
+          "snapshot_s": 0.0,
+          "ttft_s": 39.425167790963314,
+          "gen_tokens": 41,
+          "gen_tps": 31.17847605130888,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 40.75297233299352,
+          "turn": 4,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 31291,
+          "prefill_tokens": 31291,
+          "prefill_s": 43.102306250017136,
+          "snapshot_s": 0.0,
+          "ttft_s": 43.164817000040784,
+          "gen_tokens": 36,
+          "gen_tps": 31.586457242028494,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 44.31924037495628,
+          "turn": 5,
+          "cache_hit": null
+        }
+      ],
+      "session_s": 215.58823791600298
+    },
+    "cached": {
+      "turns": [
+        {
+          "prompt_tokens": 19793,
+          "prefill_tokens": 19793,
+          "prefill_s": 26.048809583997354,
+          "snapshot_s": 0.00031241599936038256,
+          "ttft_s": 26.146168750012293,
+          "gen_tokens": 63,
+          "gen_tps": 33.64750728275754,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 28.032009750022553,
+          "turn": 0,
+          "cache_hit": null
+        },
+        {
+          "prompt_tokens": 21821,
+          "prefill_tokens": 2029,
+          "prefill_s": 2.9069198339711875,
+          "snapshot_s": 0.0002683750353753567,
+          "ttft_s": 3.0177741249790415,
+          "gen_tokens": 76,
+          "gen_tps": 30.21738626672875,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 5.546096624922939,
+          "turn": 1,
+          "cache_hit": true
+        },
+        {
+          "prompt_tokens": 24306,
+          "prefill_tokens": 2486,
+          "prefill_s": 3.891523667029105,
+          "snapshot_s": 0.0002744589000940323,
+          "ttft_s": 3.9671996670076624,
+          "gen_tokens": 57,
+          "gen_tps": 30.280270471176852,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 5.8614255000138655,
+          "turn": 2,
+          "cache_hit": true
+        },
+        {
+          "prompt_tokens": 26714,
+          "prefill_tokens": 2409,
+          "prefill_s": 3.7946592080406845,
+          "snapshot_s": 0.0002613749820739031,
+          "ttft_s": 3.866861166083254,
+          "gen_tokens": 69,
+          "gen_tps": 29.874111999063206,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 6.18995441601146,
+          "turn": 3,
+          "cache_hit": true
+        },
+        {
+          "prompt_tokens": 28954,
+          "prefill_tokens": 2241,
+          "prefill_s": 3.640683791018091,
+          "snapshot_s": 0.00027679093182086945,
+          "ttft_s": 3.713898375048302,
+          "gen_tokens": 37,
+          "gen_tps": 29.98639873696489,
+          "peak_mem_gb": 7.653780012,
+          "wall_s": 4.961680708103813,
+          "turn": 4,
+          "cache_hit": true
+        },
+        {
+          "prompt_tokens": 31346,
+          "prefill_tokens": 2393,
+          "prefill_s": 3.9346886659041047,
+          "snapshot_s": 0.0005955420201644301,
+          "ttft_s": 4.008265040931292,
+          "gen_tokens": 48,
+          "gen_tps": 29.712879192661205,
+          "peak_mem_gb": 7.828845516,
+          "wall_s": 5.637543916003779,
+          "turn": 5,
+          "cache_hit": true
+        }
+      ],
+      "session_s": 56.59149079199415
+    }
+  },
+  "decode": {
+    "prompt_tokens": 50,
+    "prefill_tokens": 50,
+    "prefill_s": 0.05237462499644607,
+    "snapshot_s": 0.0,
+    "ttft_s": 0.0874757079873234,
+    "gen_tokens": 512,
+    "gen_tps": 34.62413496615872,
+    "peak_mem_gb": 7.653780012,
+    "wall_s": 14.890419041970745
+  },
+  "info": {
+    "mlx": "0.33.0",
+    "peak_mem_gb": 7.828845516
+  },
+  "machine": {
+    "chip": "Apple M5 Pro",
+    "ram_gb": 48,
+    "macos": "26.5.1"
+  },
+  "timestamp": "2026-12-22T13:12:13"
+}

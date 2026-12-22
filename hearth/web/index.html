@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" class="dark" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#121314">
+<title>Hearth</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app" class="app">
+  <nav class="activitybar" aria-label="Views">
+    <div class="ab-logo" title="Hearth"><img src="/static/icon.svg" alt="Hearth"></div>
+    <button class="ab-item" type="button" data-panel="chats" title="Chats (⌘1)" aria-label="Chats" data-icon="chat"></button>
+    <button class="ab-item" type="button" data-panel="files" title="Files (⌘2)" aria-label="Files" data-icon="files"></button>
+    <button class="ab-item" type="button" data-panel="git" title="Source Control (⌘3)" aria-label="Source Control" data-icon="branch"><span class="ab-badge" id="git-badge"></span></button>
+    <button class="ab-item" type="button" data-panel="agents" title="Agents (⌘4)" aria-label="Agents" data-icon="bot"><span class="ab-badge" id="agents-badge"></span></button>
+    <div class="ab-spacer"></div>
+    <button class="ab-item" type="button" id="ab-settings" title="Settings (⌘,)" aria-label="Settings" data-icon="gear"></button>
+  </nav>
+
+  <aside id="sidepanel" class="sidepanel" aria-label="Side panel">
+    <section class="panel" id="panel-chats" data-panel="chats"></section>
+    <section class="panel" id="panel-files" data-panel="files"></section>
+    <section class="panel" id="panel-git" data-panel="git"></section>
+    <section class="panel" id="panel-agents" data-panel="agents"></section>
+  </aside>
+  <div class="sash" id="sash" title="Drag to resize"></div>
+
+  <main class="main">
+    <section class="view" id="view-chat" data-view="chat">
+      <header class="topbar">
+        <button id="toggle-side" class="icon-btn" type="button" title="Toggle side panel (⌘B)" data-icon="sidebar"></button>
+        <select id="session-switch" class="session-switch" title="Switch chat" aria-label="Switch chat"></select>
+        <div class="title-wrap">
+          <div class="crumbs" id="crumbs"></div>
+          <h1 id="session-title" class="session-title" title="Double-click to rename"></h1>
+        </div>
+        <div id="session-controls" class="controls">
+          <button id="thinking" class="chip toggle" type="button" title="Think before answering: more thorough, but slower" data-icon="spark"><span>Thinking</span></button>
+          <button id="mode" class="chip" type="button" title="What Hearth may do without asking"></button>
+        </div>
+        <div class="embed-actions">
+          <button id="embed-new" class="icon-btn" type="button" title="New chat" data-icon="plus"></button>
+          <button id="embed-agents" class="icon-btn" type="button" title="Agents" data-icon="bot"></button>
+          <button id="embed-settings" class="icon-btn" type="button" title="Settings" data-icon="gear"></button>
+        </div>
+      </header>
+
+      <div id="scroller" class="scroller">
+        <div id="welcome" class="welcome"></div>
+        <div id="conversation" class="conversation" aria-live="polite"></div>
+      </div>
+      <button id="jump" class="jump" type="button" title="Jump to the end" data-icon="arrow-down"></button>
+
+      <footer class="composer-wrap">
+        <div id="queue" class="queue" aria-label="Queued messages"></div>
+        <form id="composer" class="composer">
+          <div id="slash" class="slash"></div>
+          <textarea id="input" rows="1" placeholder="Ask Hearth to do something…" autocomplete="off" spellcheck="false" aria-label="Message"></textarea>
+          <div class="composer-row">
+            <button id="model-chip" class="model-chip" type="button" title="Choose a model">
+              <span class="dot"></span><span class="model-name">…</span><span data-icon="chevron-down"></span>
+            </button>
+            <span id="hint" class="hint"></span>
+            <button id="context" class="context" type="button" title="Context window">
+              <span class="ring"><svg viewBox="0 0 20 20"><circle class="bg" cx="10" cy="10" r="7.5"/><circle class="fg" cx="10" cy="10" r="7.5"/></svg></span>
+              <span class="ctx-text"></span>
+            </button>
+            <button id="send" class="send" type="submit" title="Send (Enter)" data-icon="arrow-up"></button>
+          </div>
+        </form>
+      </footer>
+    </section>
+
+    <section class="view" id="view-agents" data-view="agents"></section>
+    <section class="view" id="view-settings" data-view="settings"></section>
+  </main>
+
+  <aside id="preview" class="preview" aria-label="Preview"></aside>
+</div>
+<div id="layer"></div>
+<div id="toasts" class="toasts"></div>
+<script src="/static/markdown.js"></script>
+<script src="/static/core.js"></script>
+<script src="/static/chat.js"></script>
+<script src="/static/panels.js"></script>
+<script src="/static/agents.js"></script>
+<script src="/static/settings.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
