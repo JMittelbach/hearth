@@ -1,0 +1,606 @@
+"""MLX inference engine.
+
+All MLX work runs on one dedicated thread. Other threads submit jobs and wait.
+
+Cache strategy (see bench/RESULTS.md): for every session we keep a snapshot of the
+model cache at the end of the last prompt, taken before generation. The next request
+of that session usually starts with exactly those tokens, so only the new part
+(the model's own reply plus tool results or the next user message) is processed.
+This also works for hybrid models such as Qwen3.5, whose linear-attention state
+cannot be rewound.
+
+Three more shortcuts on top of that:
+- the live cache: after a step, the cache the model generated with already holds its
+  own reply. If the next prompt starts with exactly those tokens (it usually does), it
+  is used directly and the reply is not processed a second time.
+- the shared prefix: every chat starts with the same system prompt and tool list. That
+  part is processed once (ahead of time by warm()) and copied into every new chat.
+- warm(): loads the model and prepares the shared prefix while nobody is waiting.
+
+Jobs run by priority: interactive chats (0) before background agents (1) before
+background housekeeping (2), so a chat never waits behind more than the job that is
+already running. Housekeeping jobs give way as soon as anything else is queued.
+"""
+import copy
+import gc
+import itertools
+import logging
+import queue
+import threading
+import time
+from collections import OrderedDict
+
+log = logging.getLogger("kopernikus.engine")
+
+# Qwen-style templates drop the <think> block of earlier assistant turns as soon as a
+# new user message arrives. That changes the start of the prompt and invalidates the
+# cache. Rendering every turn the same way keeps prompts append-only.
+_STRIP_CONDITION = "{%- if loop.index0 > ns.last_query_index %}"
+
+# Asked of the model, with the images, before a message with images goes to the chat.
+DESCRIBE_PROMPT = """The user attached this image to a message for a coding assistant that cannot see images. Describe it for that assistant: say what kind of image it is (screenshot of an error, UI, diagram, photo, ...), transcribe all visible text exactly (code, error messages, labels), and note anything else that matters for the user's request.
+
+The user's message: {text}"""
+
+# Appended when a thought reaches its budget (reasoning effort low or medium).
+FORCE_ANSWER = "\n\nI have thought about this enough; time to act.\n</think>\n\n"
+BACKGROUND = 2  # priority of housekeeping jobs
+
+
+class Cancelled(Exception):
+    pass
+
+
+class ContextFull(Exception):
+    def __init__(self, tokens: int, limit: int):
+        super().__init__(f"Context full: {tokens:,} of {limit:,} tokens")
+        self.tokens, self.limit = tokens, limit
+
+
+class NeedsCompaction(Exception):
+    """The prompt is above the compaction threshold; nothing was processed."""
+
+    def __init__(self, tokens: int):
+        super().__init__(f"{tokens:,} tokens")
+        self.tokens = tokens
+
+
+class _Job:
+    def __init__(self, fn, args, owner=None):
+        self.fn, self.args, self.owner = fn, args, owner
+        self.done = threading.Event()
+        self.result = self.exc = None
+
+
+class Engine:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.model = self.tok = self.template = None
+        self.model_id = None
+        self.state = "idle"          # idle | loading | ready | error
+        self.error = None
+        self.busy = False
+        self.current = None           # session whose job is running
+        self._caches = OrderedDict()  # session id -> (tokens, cache) at the end of the prompt
+        self._live = None             # (session id, tokens, cache) right after the last reply
+        self._base = None             # (tokens, cache) of the shared system prompt + tools
+        self.can_think = True         # the chat template supports a thinking switch
+        self.has_vision = False       # the checkpoint ships an image encoder
+        self._think_end = None        # token id of </think>
+        self._vision = None           # (vision-language model, processor), sharing our weights
+        self._im_start = None         # token id of <|im_start|>
+        self._enc = None              # (text, tokens, cuts) of the last prompt
+        self._enc_checks = 0
+        self._im_start_ok = True
+        self._last_used = time.time()
+        self._jobs = queue.PriorityQueue()
+        self._seq = itertools.count()
+        threading.Thread(target=self._loop, name="engine", daemon=True).start()
+
+    # ------------------------------------------------------------------ public API
+
+    def status(self) -> dict:
+        mem = None
+        if self.state == "ready":
+            import mlx.core as mx
+            mem = round(mx.get_active_memory() / 1e9, 1)
+        return {"state": self.state, "model": self.model_id or self.cfg["model"],
+                "error": self.error, "busy": self.busy, "memory_gb": mem,
+                "cached_sessions": len(self._caches), "shared_prefix": bool(self._base),
+                "thinking": self.can_think, "vision": self.has_vision}
+
+    def load(self, model_id: str | None = None):
+        return self._call(self._load, model_id or self.cfg["model"])
+
+    def load_async(self, model_id: str):
+        threading.Thread(target=self._safe_load, args=(model_id,), daemon=True).start()
+
+    def unload(self):
+        return self._call(self._unload)
+
+    def drop_session(self, session_id: str):
+        def run():
+            self._caches.pop(session_id, None)
+            if self._live and self._live[0] == session_id:
+                self._live = None
+        return self._call(run)
+
+    def warm(self, messages=None, tools=None):
+        """Load the model in the background and, given a sample chat (system prompt and
+        one user message), process the shared prefix. Returns at once."""
+        self._submit(self._warm, messages, tools)
+
+    def prewarm(self, key, messages, tools, thinking=False) -> bool:
+        """Process the prompt of `messages` (no generation) and keep the cache under
+        `key`. A key "<session>~tidy" is picked up by that session's next request.
+        Runs only when nothing else is waiting and gives way as soon as something is.
+        Returns True when the cache is ready."""
+        try:
+            return self._call(self._prewarm, key, messages, tools, thinking, priority=BACKGROUND)
+        except Cancelled:
+            return False
+
+    def describe_images(self, paths, text="", should_stop=None, priority=0) -> str:
+        """Let the model look at images and describe them in text (see _describe)."""
+        return self._call(self._describe, list(paths), text, should_stop or (lambda: False),
+                          priority=priority)
+
+    def others_waiting(self) -> bool:
+        """True when a job is queued (background work should give way)."""
+        return self._others_waiting()
+
+    def count_tokens(self, messages, tools, thinking, priority=0) -> int:
+        return self._call(lambda: len(self._render(messages, tools, thinking)), priority=priority)
+
+    def count_texts(self, texts, priority=0) -> list:
+        """Token counts of plain strings (for planning compaction)."""
+        def run():
+            self._ensure_model()
+            return [len(self.tok.encode(t or "", add_special_tokens=False)) for t in texts]
+        return self._call(run, priority=priority)
+
+    def generate(self, session_id, messages, tools, opts, on_text, should_stop) -> dict:
+        """Run one model step. `on_text(str)` is called for every decoded piece.
+        opts: thinking, on_progress, max_tokens, temperature, compact_at (raise
+        NeedsCompaction above this prompt size), no_cache, priority.
+        Returns {"text", "finish_reason", "stopped", "stats"}."""
+        return self._call(self._generate, session_id, messages, tools, opts, on_text,
+                          should_stop, priority=opts.get("priority", 0), owner=session_id)
+
+    def waiting_for(self, session_id) -> bool:
+        """True while another session's job holds the model."""
+        return self.busy and self.current not in (None, session_id)
+
+    # ------------------------------------------------------------------ worker
+
+    def _call(self, fn, *args, priority=0, owner=None):
+        job = _Job(fn, args, owner)
+        self._jobs.put((priority, next(self._seq), job))
+        job.done.wait()
+        if job.exc is not None:
+            raise job.exc
+        return job.result
+
+    def _submit(self, fn, *args):
+        def run():
+            try:
+                fn(*args)
+            except Cancelled:
+                pass
+            except Exception:  # noqa: BLE001 - housekeeping must never break anything
+                log.exception("background job failed")
+        self._jobs.put((BACKGROUND, next(self._seq), _Job(run, ())))
+
+    def _others_waiting(self) -> bool:
+        return not self._jobs.empty()
+
+    def _loop(self):
+        while True:
+            try:
+                _, _, job = self._jobs.get(timeout=30)
+            except queue.Empty:
+                self._idle_check()
+                continue
+            self.busy, self.current = True, job.owner
+            try:
+                job.result = job.fn(*job.args)
+            except BaseException as e:  # noqa: BLE001 - passed to the caller
+                job.exc = e
+            finally:
+                self.busy, self.current = False, None
+                self._last_used = time.time()
+                job.done.set()
+
+    def _idle_check(self):
+        idle_min = self.cfg.get("idle_unload_minutes") or 0
+        if self.state == "ready" and idle_min and time.time() - self._last_used > idle_min * 60:
+            log.info("unloading %s after %d idle minutes", self.model_id, idle_min)
+            self._unload()
+
+    def _safe_load(self, model_id):
+        try:
+            self.load(model_id)
+        except Exception:  # noqa: BLE001 - state and error are set by _load
+            pass
+
+    def _load(self, model_id: str):
+        if self.state == "ready" and self.model_id == model_id:
+            return
+        self._unload()
+        self.state, self.error, self.model_id = "loading", None, model_id
+        log.info("loading %s", model_id)
+        t0 = time.time()
+        try:
+            from mlx_lm import load
+            self.model, self.tok = load(model_id)
+        except Exception as e:
+            self.state, self.error = "error", f"{type(e).__name__}: {e}"
+            self.model = self.tok = None
+            log.exception("loading %s failed", model_id)
+            raise
+        tmpl = getattr(self.tok, "chat_template", None)
+        self.template = (tmpl.replace(_STRIP_CONDITION, "{%- if true %}")
+                         if isinstance(tmpl, str) and _STRIP_CONDITION in tmpl else None)
+        caps = model_capabilities(getattr(self.model, "config", None), tmpl)
+        self.can_think, self.has_vision = caps["thinking"], caps["vision"]
+        self.has_vision = ((self.has_vision or _snapshot_has_vision(model_id))
+                           and _vision_runtime())
+        vocab = self.tok.get_vocab()
+        self._think_end, self._im_start = vocab.get("</think>"), vocab.get("<|im_start|>")
+        self._enc, self._enc_checks, self._im_start_ok = None, 0, True
+        self.state = "ready"
+        log.info("loaded %s in %.1fs", model_id, time.time() - t0)
+
+    def _unload(self):
+        if self.model is None and self.state != "error":
+            return
+        import mlx.core as mx
+        self.model = self.tok = self.template = None
+        self._vision = None
+        self._caches.clear()
+        self._live = self._base = self._enc = None
+        gc.collect()
+        mx.clear_cache()
+        self.state = "idle"
+
+    def _ensure_model(self):
+        if self.state != "ready":
+            self._load(self.cfg["model"])
+
+    # ------------------------------------------------------------------ inference
+
+    def _render(self, messages, tools, thinking, generation=True) -> list:
+        self._ensure_model()
+        kw = {"tools": tools or None, "add_generation_prompt": generation, "tokenize": False,
+              "enable_thinking": bool(thinking)}
+        if self.template:
+            kw["chat_template"] = self.template
+        clean = [{k: v for k, v in m.items() if k in ("role", "content", "tool_calls")}
+                 for m in messages]
+        text = self.tok.apply_chat_template(clean, **kw)
+        return self._encode(text)
+
+    def _encode(self, text: str) -> list:
+        """Tokenize a prompt, reusing the tokens of the last prompt up to the last
+        <|im_start|> both share. Special tokens split the text, so the part before one
+        always tokenizes the same way. Checked against a full encode a few times."""
+        marker = "<|im_start|>"
+        prev = self._enc
+        tokens = None
+        if prev is not None and self._im_start is not None and self._im_start_ok:
+            ptext, ptoks, cuts = prev
+            for cpos, tpos in reversed(cuts):
+                if text.startswith(ptext[:cpos]):
+                    tokens = ptoks[:tpos] + self.tok.encode(text[cpos:], add_special_tokens=False)
+                    break
+        full = None
+        if tokens is None or self._enc_checks < 3:
+            full = self.tok.encode(text, add_special_tokens=False)
+            if tokens is not None:
+                self._enc_checks += 1
+                if tokens != full:
+                    log.warning("incremental tokenizing does not match; turned off")
+                    self._im_start_ok = False
+                    self._enc = None
+            tokens = full
+        if not self._im_start_ok:
+            return tokens
+        cuts, cpos, tpos = [], text.find(marker), 0
+        for i, t in enumerate(tokens):
+            if t == self._im_start:
+                if cpos < 0:
+                    break
+                cuts.append((cpos, i))
+                cpos = text.find(marker, cpos + 1)
+        self._enc = (text, tokens, cuts)
+        return tokens
+
+    def _boundary(self, tokens) -> int:
+        """End of the system block: the position of the second <|im_start|>."""
+        start = self._im_start
+        seen = 0
+        for i, t in enumerate(tokens):
+            if t == start:
+                seen += 1
+                if seen == 2:
+                    return i
+        return 0
+
+    def _take_cache(self, session_id, tokens, keep=False):
+        """Return (cache, n) where the cache already holds tokens[:n], n < len(tokens).
+        keep=True leaves the stored caches untouched (the caller gets a copy)."""
+        from mlx_lm.models.cache import (can_trim_prompt_cache, make_prompt_cache,
+                                         trim_prompt_cache)
+        live = self._live
+        if live is not None and live[0] == session_id:
+            ltoks = live[1]
+            if len(ltoks) < len(tokens) and tokens[:len(ltoks)] == ltoks:
+                if keep:
+                    return copy.deepcopy(live[2]), len(ltoks)
+                self._live = None
+                self._caches.pop(session_id, None)
+                return live[2], len(ltoks)
+        entry = self._caches.get(session_id) if keep else self._caches.pop(session_id, None)
+        if entry is not None:
+            ctoks, cache = entry
+            n = len(ctoks)
+            if n < len(tokens) and tokens[:n] == ctoks:
+                return (copy.deepcopy(cache) if keep else cache), n
+        # a compacted chat: the background tidy already read the new, shorter prompt
+        staged = self._caches.get(f"{session_id}~tidy") if session_id else None
+        if staged is not None and len(staged[0]) < len(tokens) and \
+                tokens[:len(staged[0])] == staged[0]:
+            if keep:
+                return copy.deepcopy(staged[1]), len(staged[0])
+            del self._caches[f"{session_id}~tidy"]
+            return staged[1], len(staged[0])
+        if entry is not None:
+            ctoks, cache = entry
+            n = len(ctoks)
+            if not keep and can_trim_prompt_cache(cache):
+                k = 0
+                limit = min(n, len(tokens) - 1)
+                while k < limit and ctoks[k] == tokens[k]:
+                    k += 1
+                if k > 0:
+                    trim_prompt_cache(cache, n - k)
+                    return cache, k
+            log.info("cache miss for session %s", session_id)
+        base = self._base
+        if base is not None:
+            b = len(base[0])
+            if b < len(tokens) and tokens[:b] == base[0]:
+                return copy.deepcopy(base[1]), b
+        return make_prompt_cache(self.model), 0
+
+    def _prefill(self, cache, tokens, should_stop, on_progress, offset=0, total=None):
+        import mlx.core as mx
+        step = self.cfg.get("prefill_step", 512)
+        total = total or offset + len(tokens)
+        arr = mx.array(tokens)
+        for i in range(0, len(tokens), step):
+            if should_stop():
+                raise Cancelled()
+            self.model(arr[None, i:i + step], cache=cache)
+            mx.eval([c.state for c in cache])
+            on_progress(offset + min(i + step, len(tokens)), total)
+        mx.clear_cache()
+
+    def _ensure_base(self, tokens, should_stop, on_progress, total=None):
+        """Process the shared prefix of `tokens` once and keep a copy of it."""
+        from mlx_lm.models.cache import make_prompt_cache
+        b = self._boundary(tokens)
+        if not b or b >= len(tokens) - 1:
+            return None, 0
+        if self._base is not None and self._base[0] == tokens[:b]:
+            return copy.deepcopy(self._base[1]), b
+        cache = make_prompt_cache(self.model)
+        self._prefill(cache, tokens[:b], should_stop, on_progress, 0, total)
+        self._base = (tokens[:b], copy.deepcopy(cache))
+        log.info("shared prefix ready: %d tokens", b)
+        return cache, b
+
+    def _warm(self, messages, tools):
+        self._ensure_model()
+        if messages:
+            tokens = self._render(messages, tools, False)
+            self._ensure_base(tokens, self._others_waiting, lambda done, total: None)
+
+    def _prewarm(self, key, messages, tools, thinking):
+        if self.state != "ready" or self._others_waiting():
+            return False
+        tokens = self._render(messages, tools, thinking, generation=False)
+        if len(tokens) < 2:
+            return False
+        cache, cached = self._take_cache(key, tokens, keep=True)
+        self._prefill(cache, tokens[cached:], self._others_waiting, lambda done, total: None)
+        self._caches[key] = (tokens, cache)
+        self._caches.move_to_end(key)
+        self._trim_caches()
+        log.info("prewarmed %s: %d tokens (%d were cached)", key, len(tokens), cached)
+        return True
+
+    def _trim_caches(self):
+        while len(self._caches) > max(1, self.cfg.get("cached_sessions", 3)):
+            self._caches.popitem(last=False)
+
+    def _sampler(self, opts, thinking):
+        from mlx_lm.sample_utils import make_sampler
+        if opts.get("temperature") is not None:
+            return make_sampler(temp=opts["temperature"], top_p=0.9, top_k=20)
+        if thinking:   # Qwen's recommended sampling settings
+            return make_sampler(temp=0.6, top_p=0.95, top_k=20)
+        return make_sampler(temp=0.7, top_p=0.8, top_k=20)
+
+    def _generate(self, session_id, messages, tools, opts, on_text, should_stop):
+        from mlx_lm import stream_generate
+
+        on_progress = opts.get("on_progress") or (lambda done, total: None)
+        thinking = bool(opts.get("thinking")) and self._ready_can_think()
+        tokens = self._render(messages, tools, thinking)
+        limit = self.cfg["max_context"]
+        if opts.get("compact_at") and len(tokens) > opts["compact_at"]:
+            raise NeedsCompaction(len(tokens))
+        if len(tokens) >= limit:
+            raise ContextFull(len(tokens), limit)
+        no_cache = bool(opts.get("no_cache"))
+
+        t0 = time.perf_counter()
+        cache, cached = self._take_cache(session_id, tokens, keep=no_cache)
+        if cached == 0 and opts.get("shared_prefix"):
+            base, b = self._ensure_base(tokens, should_stop, on_progress, len(tokens) - 1)
+            if base is not None:
+                cache, cached = base, b
+        self._prefill(cache, tokens[cached:-1], should_stop, on_progress, cached, len(tokens) - 1)
+        prefill_s = time.perf_counter() - t0
+
+        if not no_cache:
+            self._caches[session_id] = (tokens[:-1], copy.deepcopy(cache))
+            self._caches.move_to_end(session_id)
+            self._trim_caches()
+
+        sampler = self._sampler(opts, thinking)
+        max_tokens = min(opts.get("max_tokens") or self.cfg["max_tokens_per_step"],
+                         limit - len(tokens))
+        budget = opts.get("think_budget") if thinking else None
+
+        parts, ids = [], []
+        ttft, last, stopped, forced, cut = None, None, False, False, False
+        t_gen = None
+        prompt = tokens[-1:]
+        while True:
+            in_thought = thinking and not forced and self._think_end not in ids
+            n_thought = len(ids)
+            restart = False
+            for resp in stream_generate(self.model, self.tok, prompt,
+                                        max_tokens=max_tokens - len(ids), sampler=sampler,
+                                        prompt_cache=cache):
+                if ttft is None:
+                    ttft = time.perf_counter() - t0
+                    t_gen = time.perf_counter()
+                ids.append(resp.token)
+                if resp.text:
+                    parts.append(resp.text)
+                    on_text(resp.text)
+                last = resp
+                if should_stop():
+                    stopped = True
+                    break
+                if in_thought:
+                    if resp.token == self._think_end:
+                        in_thought = False
+                    elif budget and len(ids) - n_thought >= budget and resp.finish_reason is None:
+                        restart = True
+                        break
+            if not restart:
+                break
+            # the thought hit its budget: close it and let the model act
+            shown = "".join(parts)
+            full = self.tok.decode(ids)
+            if full.startswith(shown) and len(full) > len(shown):
+                parts.append(full[len(shown):])
+                on_text(full[len(shown):])
+            prompt = self.tok.encode(FORCE_ANSWER, add_special_tokens=False)
+            if len(ids) + len(prompt) >= max_tokens:
+                cut = True              # no room left to act; ids stay what the cache holds
+                break
+            forced = True
+            parts.append(FORCE_ANSWER)
+            on_text(FORCE_ANSWER)
+            ids.extend(prompt)          # fed to the model by the next stream_generate
+
+        gen_tokens = len(ids)
+        if not no_cache and last is not None:
+            # the cache now also holds the reply; the next step can often continue from it
+            self._live = (session_id, tokens + ids, cache)
+        gen_s = (time.perf_counter() - t_gen) if t_gen else 0.0
+        finish = None if stopped else "length" if cut else (last.finish_reason if last else None)
+        return {
+            "text": "".join(parts),
+            "finish_reason": finish,
+            "stopped": stopped,
+            "stats": {
+                "prompt_tokens": len(tokens),
+                "cached_tokens": cached,
+                "new_tokens": len(tokens) - cached,
+                "prefill_s": round(prefill_s, 3),
+                "ttft_s": round(ttft or 0.0, 3),
+                "gen_tokens": gen_tokens,
+                "gen_tps": round(gen_tokens / gen_s, 1) if gen_s > 0 else 0.0,
+                "context_tokens": len(tokens) + gen_tokens,
+                "context_limit": limit,
+                "thought_capped": forced or None,
+            },
+        }
+
+    def _vision_model(self):
+        """The checkpoint's image encoder on top of the language model that is already
+        loaded: the language weights are shared, so this costs only the encoder's memory
+        (about 0.9 GB for Qwen3.5 9B)."""
+        if self._vision is None:
+            import mlx.core as mx
+            from mlx.utils import tree_flatten, tree_unflatten
+            from mlx_vlm import load as vlm_load
+            vlm, processor = vlm_load(self.model_id, lazy=True)
+            ours = dict(tree_flatten(self.model.language_model.parameters()))
+            theirs = dict(tree_flatten(vlm.language_model.parameters()))
+            shared = [(k, v) for k, v in ours.items()
+                      if k in theirs and theirs[k].shape == v.shape and theirs[k].dtype == v.dtype]
+            if len(shared) != len(theirs):
+                raise RuntimeError("the image encoder does not fit this model")
+            vlm.language_model.update(tree_unflatten(shared))
+            mx.eval(vlm.vision_tower.parameters())
+            self._vision = (vlm, processor)
+            log.info("image encoder ready (%.1f GB in use)", mx.get_active_memory() / 1e9)
+        return self._vision
+
+    def _describe(self, paths, text, should_stop):
+        self._ensure_model()
+        if not self.has_vision:
+            raise RuntimeError("This model cannot look at images")
+        from mlx_vlm import stream_generate
+        from mlx_vlm.prompt_utils import apply_chat_template
+        vlm, processor = self._vision_model()
+        prompt = apply_chat_template(processor, vlm.config,
+                                     DESCRIBE_PROMPT.format(text=text.strip() or "(no text)"),
+                                     num_images=len(paths), enable_thinking=False)
+        parts = []
+        for resp in stream_generate(vlm, processor, prompt, image=paths, max_tokens=800,
+                                    temperature=0.0):
+            parts.append(resp.text)
+            if should_stop():
+                raise Cancelled()
+        import mlx.core as mx
+        mx.clear_cache()
+        return "".join(parts).strip()
+
+    def _ready_can_think(self) -> bool:
+        self._ensure_model()
+        return self.can_think
+
+
+def model_capabilities(cfg, template) -> dict:
+    """What a model can do, read from its config and chat template."""
+    if not isinstance(cfg, dict):
+        cfg = getattr(cfg, "__dict__", {}) or {}
+    tmpl = template if isinstance(template, str) else ""
+    return {"thinking": "enable_thinking" in tmpl or "<think>" in tmpl,
+            "vision": "vision_config" in cfg}
+
+
+def _vision_runtime() -> bool:
+    """mlx-vlm is installed (install.sh adds it without its optional dependencies)."""
+    import importlib.util
+    return importlib.util.find_spec("mlx_vlm") is not None
+
+
+def _snapshot_has_vision(model_id: str) -> bool:
+    try:
+        from huggingface_hub import snapshot_download
+        import json
+        from pathlib import Path
+        path = Path(model_id) if Path(model_id).is_dir() else Path(
+            snapshot_download(model_id, local_files_only=True, allow_patterns=["config.json"]))
+        return "vision_config" in json.loads((path / "config.json").read_text())
+    except Exception:  # noqa: BLE001 - unknown means no
+        return False

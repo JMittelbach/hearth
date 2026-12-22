@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hearth step-0 benchmark: MLX (in-process) vs. Ollama on the same model.
+"""Kopernikus step-0 benchmark: MLX (in-process) vs. Ollama on the same model.
 
 Tests
   prefill  cold prompt processing at several prompt lengths (time to first token)
@@ -10,7 +10,7 @@ Tests
            MLX runs twice:
              naive   re-process the whole prompt every turn (stateless server)
              cached  keep a snapshot of the cache at the end of each prompt and
-                     process only what is new (what Hearth will do)
+                     process only what is new (what Kopernikus will do)
 
 Usage
   .venv/bin/python bench/agent_bench.py --engine ollama

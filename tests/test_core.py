@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hearth.streamparse import StreamSplitter, parse_tool_calls, split_output
-from hearth.policy import DEFAULT_GUARDS, decide
-from hearth.tools import Workspace, preview_edit, run_tool
+from kopernikus.streamparse import StreamSplitter, parse_tool_calls, split_output
+from kopernikus.policy import DEFAULT_GUARDS, decide
+from kopernikus.tools import Workspace, preview_edit, run_tool
 
 TOOL_XML = """<tool_call>
 <function=read_file>

@@ -8,10 +8,10 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from hearth import agent as agent_mod
-from hearth import compaction, config, explorer, gitops
-from hearth.agents import AgentStore, is_due, next_run
-from hearth.engine import NeedsCompaction
+from kopernikus import agent as agent_mod
+from kopernikus import compaction, config, explorer, gitops
+from kopernikus.agents import AgentStore, is_due, next_run
+from kopernikus.engine import NeedsCompaction
 
 
 def call(name, **params):
@@ -27,6 +27,8 @@ SUMMARY = ("## Goal\nFix the parser.\n\n## User instructions\n- keep it small\n\
 class FakeEngine:
     """Scripted stand-in for the MLX engine. Tokens are counted as characters / 4."""
     state = "ready"
+    can_think = True
+    busy_flag = False      # pretend another job is queued (background work gives way)
 
     def __init__(self, script):
         self.script = list(script)
@@ -70,6 +72,20 @@ class FakeEngine:
     def waiting_for(self, sid):
         return False
 
+    def others_waiting(self):
+        return self.busy_flag
+
+    def prewarm(self, key, messages, tools, thinking=False):
+        self.prewarmed = (key, [dict(m) for m in messages])
+        return not self.busy_flag
+
+    def warm(self, messages=None, tools=None):
+        self.warmed = messages
+
+    def describe_images(self, paths, text="", should_stop=None, priority=0):
+        self.described = list(paths)
+        return "A screenshot of a ZeroDivisionError in calc.py."
+
 
 class HubCase(unittest.TestCase):
     def setUp(self):
@@ -80,7 +96,7 @@ class HubCase(unittest.TestCase):
         self.ws = base / "project"
         self.ws.mkdir()
         (self.ws / "app.py").write_text("def add(a, b):\n    return a - b\n")
-        self.cfg = dict(config.DEFAULTS, notify=False)
+        self.cfg = dict(config.DEFAULTS, notify=False, auto_title=False)
 
     def tearDown(self):
         config.SESSIONS_DIR = self._old
@@ -175,6 +191,71 @@ class QueueTest(HubCase):
         self.assertEqual(s.queue, [])
 
 
+class TitleTest(HubCase):
+    def wait_for(self, cond, timeout=5):
+        t0 = time.time()
+        while time.time() - t0 < timeout and not cond():
+            time.sleep(0.02)
+        return cond()
+
+    def test_model_names_the_chat_after_the_first_turn(self):
+        hub = self.hub(["The add function subtracted; it adds now.", '"Fix the add function."'],
+                       auto_title=True)
+        s = hub.create(str(self.ws))
+        hub.send(s.id, "The tests fail. Find the bug, fix it and run the tests to make sure they pass.")
+        self.wait_idle(hub, s.id)
+        self.assertTrue(self.wait_for(lambda: s.title == "Fix the add function"), s.title)
+        prompt = self.engine.calls[-1]["messages"][-1]["content"]
+        self.assertIn("The tests fail.", prompt)
+        self.assertIn("it adds now", prompt)
+        self.assertEqual(self.engine.calls[-1]["opts"]["priority"], agent_mod.BACKGROUND)
+        # named once: later turns keep the title
+        hub.send(s.id, "Thanks!")
+        self.wait_idle(hub, s.id)
+        time.sleep(0.2)
+        self.assertEqual(s.title, "Fix the add function")
+
+    def test_a_title_the_user_set_stays(self):
+        hub = self.hub(["Done.", "Model title"], auto_title=True)
+        s = hub.create(str(self.ws))
+        hub.update(s.id, title="My own name")
+        hub.send(s.id, "Explain app.py")
+        self.wait_idle(hub, s.id)
+        time.sleep(0.3)
+        self.assertEqual(s.title, "My own name")
+        self.assertEqual(len(self.engine.calls), 1)       # nobody asked the model for a title
+
+    def test_naming_gives_way_when_the_model_is_needed(self):
+        hub = self.hub(["Done.", "Model title"], auto_title=True)
+        self.engine.busy_flag = True                       # someone else is waiting for the model
+        s = hub.create(str(self.ws))
+        hub.send(s.id, "Explain app.py")
+        self.wait_idle(hub, s.id)
+        time.sleep(0.3)
+        self.assertEqual(s.title, "Explain app.py")
+        self.assertNotIn(s.id, hub._titled)                # tried again after the next turn
+
+    def test_a_declined_turn_still_names_the_chat(self):
+        hub = self.hub([call("run_command", command="rm -rf build"), "Clean up the build folder"],
+                       auto_title=True)
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "please get rid of the build folder, it is huge and we never use it")
+        self.wait_for(lambda: any(it.get("status") == "approval" for it in s.items))
+        tool = next(it for it in s.items if it.get("status") == "approval")
+        hub.approve(s.id, tool["id"], "deny")
+        self.wait_idle(hub, s.id)
+        self.assertTrue(self.wait_for(lambda: s.title == "Clean up the build folder"), s.title)
+
+    def test_clean_title(self):
+        self.assertEqual(agent_mod.clean_title('Title: "Fix the add function."\nMore text'), "Fix the add function")
+        self.assertEqual(agent_mod.clean_title("**Explain the build script**"), "Explain the build script")
+        self.assertEqual(agent_mod.clean_title("\n\n"), "")
+        self.assertEqual(agent_mod.clean_title("I'll look at the project structure first and then fix it."), "")
+        self.assertEqual(agent_mod.clean_title("<tool_call>"), "")
+        self.assertEqual(agent_mod.first_line_title("x" * 70 + "\nsecond"), "x" * 60 + "…")
+
+
 class ApprovalTest(HubCase):
     def test_guard_asks_even_in_full_auto(self):
         hub = self.hub([call("run_command", command="rm -rf build"), "Okay, I left it."])
@@ -188,7 +269,48 @@ class ApprovalTest(HubCase):
         hub.approve(s.id, tool["id"], "deny")
         self.wait_idle(hub, s.id)
         self.assertEqual(tool["status"], "denied")
-        self.assertIn("declined", self.engine.calls[1]["messages"][-1]["content"])
+        # like Codex: "no" ends the turn and the user says what to do instead
+        self.assertEqual(len(self.engine.calls), 1)
+        self.assertEqual(s.items[0]["outcome"], "declined")
+        self.assertEqual(s.items[-1]["type"], "notice")
+        self.assertIn("declined", s.messages[-1]["content"])
+        hub.send(s.id, "keep the folder, just list it")
+        self.wait_idle(hub, s.id)
+        self.assertEqual(self.engine.calls[1]["messages"][-1]["content"], "keep the folder, just list it")
+        self.assertIn("stopped the turn", self.engine.calls[1]["messages"][-2]["content"])
+
+    def test_skip_declines_and_lets_the_model_go_on(self):
+        hub = self.hub([call("run_command", command="rm -rf build"), call("run_command", command="rm -rf dist"),
+                        "Okay, I left them."])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "clean up")
+        seen = set()
+        t0 = time.time()
+        while s.id in hub._runs and time.time() - t0 < 5:
+            for it in list(s.items):
+                if it.get("status") == "approval" and it["id"] not in seen:
+                    seen.add(it["id"])
+                    hub.approve(s.id, it["id"], "skip")
+            time.sleep(0.02)
+        self.wait_idle(hub, s.id)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(s.items[0]["outcome"], "done")
+        self.assertIn("Continue without it", self.engine.calls[1]["messages"][-1]["content"])
+        with self.assertRaises(ValueError):
+            hub.approve(s.id, "x", "maybe")
+
+    def test_declining_skips_the_rest_of_the_step(self):
+        hub = self.hub([call("run_command", command="rm -rf build") + "\n" + call("run_command", command="ls")])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "clean up")
+        self.wait_for(lambda: any(it.get("status") == "approval" for it in s.items))
+        tool = next(it for it in s.items if it.get("status") == "approval")
+        hub.approve(s.id, tool["id"], "deny")
+        self.wait_idle(hub, s.id)
+        tools = [it for it in s.items if it.get("type") == "tool"]
+        self.assertEqual([t.get("detail") for t in tools], ["Declined", "Skipped"])
 
     def test_always_allow_remembers_the_command(self):
         hub = self.hub([call("run_command", command="python3 -c 'print(1)' && make"), "ok"])
@@ -242,10 +364,9 @@ class CompactionFlowTest(HubCase):
         s.settings["approval"] = "all"
         hub.send(s.id, "read things")
         self.wait_idle(hub, s.id)
-        compacts = [it for it in s.items if it["type"] == "compact"]
-        self.assertEqual(len(compacts), 1, [it["type"] for it in s.items])
-        self.assertEqual(compacts[0]["status"], "done")
-        self.assertLess(compacts[0]["after"], compacts[0]["before"])
+        # automatic compaction is invisible: no items, only the counter moves
+        self.assertEqual([it["type"] for it in s.items],
+                         ["user", "tool", "tool", "tool", "assistant"])
         self.assertEqual(self.texts(s, "assistant")[-1], "All done.")
         stubs = [m for m in s.messages if m["role"] == "tool" and m["content"].startswith("[Output removed")]
         self.assertTrue(stubs)
@@ -258,9 +379,8 @@ class CompactionFlowTest(HubCase):
         for text in long_requests:
             hub.send(s.id, text)
             self.wait_idle(hub, s.id)
-        compacts = [it for it in s.items if it["type"] == "compact" and it["status"] == "done"]
-        self.assertTrue(compacts)
-        self.assertEqual(compacts[-1]["mode"], "summary")
+        self.assertGreaterEqual(s.compactions, 1)
+        self.assertFalse([it for it in s.items if it["type"] not in ("user", "assistant")])
         wrapper = s.messages[1]
         self.assertTrue(wrapper.get("compact"))
         self.assertIn("Fix the parser", wrapper["content"])
@@ -276,9 +396,9 @@ class CompactionFlowTest(HubCase):
         s.context_tokens = 9000
         hub.compact(s.id)
         self.wait_idle(hub, s.id)
-        item = [it for it in s.items if it["type"] == "compact"][-1]
-        self.assertEqual(item["status"], "done")
-        self.assertLess(item["after"], item["before"])
+        note = [it for it in s.items if it["type"] == "notice"][-1]
+        self.assertIn("Context compacted", note["text"])
+        self.assertEqual(s.compactions, 1)
 
 
 class AgentRunTest(HubCase):
@@ -293,7 +413,8 @@ class AgentRunTest(HubCase):
         self.assertEqual(s.kind, "agent")
         self.assertIn("return a + b", (self.ws / "app.py").read_text())
         self.assertEqual(hub.agents.get(a["id"])["last_status"], "done")
-        self.assertIn("autonomous agent", s.messages[0]["content"])
+        self.assertIn("autonomous agent", s.messages[1]["content"])
+        self.assertEqual(s.messages[0]["content"], agent_mod.SYSTEM_PROMPT)
         self.assertEqual(self.engine.calls[0]["opts"]["priority"], 1)
 
     def test_agent_waits_for_guarded_action(self):
@@ -304,7 +425,8 @@ class AgentRunTest(HubCase):
         tool = next(it for it in s.items if it.get("status") == "approval")
         hub.approve(s.id, tool["id"], "deny")
         self.wait_idle(hub, s.id)
-        self.assertEqual(s.status, "done")
+        self.assertEqual(s.status, "declined")
+        self.assertEqual(hub.agents.get(a["id"])["last_status"], "declined")
         self.assertTrue((self.ws / "app.py").exists())
 
 
@@ -407,6 +529,21 @@ class CompactionUnitTest(unittest.TestCase):
         again = compaction.rebuild(new, "newer summary", self.count, keep_tail=10)
         self.assertEqual(again[1]["request"], "second")
         self.assertNotIn("the summary", again[1]["content"])
+
+    def test_rebuild_keeps_unread_results_before_a_follow_up(self):
+        m = self.msgs()[:6] + [{"role": "user", "content": "continue"}]   # paused, then "continue"
+        self.assertEqual(compaction.unseen(m), [5])
+        new = compaction.rebuild(m, "the summary", self.count, keep_tail=50)
+        self.assertEqual([x["role"] for x in new[2:]], ["assistant", "tool", "user"])
+        self.assertEqual(new[3]["content"], "B" * 4000)
+        self.assertEqual(new[1]["request"], "first")
+        self.assertEqual(new[-1]["content"], "continue")
+
+    def test_fallback_summary_skips_the_environment(self):
+        m = [{"role": "system", "content": "sys"},
+             {"role": "user", "content": "<environment>\n" + "x" * 400 + "\n</environment>\n\nfix the parser",
+              "env": "<environment>...</environment>", "text": "fix the parser"}]
+        self.assertIn("fix the parser", compaction.fallback_summary(m))
 
     def test_fallback_summary(self):
         m = self.msgs()
@@ -523,3 +660,131 @@ class ExplorerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpeedFeaturesTest(HubCase):
+    def test_system_prompt_is_shared_and_environment_comes_first(self):
+        hub = self.hub(["Hello.", "Again."])
+        s = hub.create(str(self.ws))
+        hub.send(s.id, "hi")
+        self.wait_idle(hub, s.id)
+        hub.send(s.id, "and again")
+        self.wait_idle(hub, s.id)
+        self.assertEqual(s.messages[0]["content"], agent_mod.SYSTEM_PROMPT)
+        first, second = [m for m in s.messages if m["role"] == "user"]
+        self.assertTrue(first["content"].startswith("<environment>"))
+        self.assertIn(str(self.ws.resolve()), first["content"])
+        self.assertTrue(first["content"].endswith("\n\nhi"))
+        self.assertEqual(second["content"], "and again")
+        self.assertTrue(self.engine.calls[0]["opts"]["shared_prefix"])
+        self.assertEqual(self.texts(s, "user"), ["hi", "and again"])
+
+    def test_environment_survives_a_summary(self):
+        msgs = [{"role": "system", "content": "sys"},
+                {"role": "user", "content": "<environment>E</environment>\n\nfix it",
+                 "env": "<environment>E</environment>", "text": "fix it"},
+                {"role": "assistant", "content": "ok"}]
+        out = compaction.rebuild(msgs, "## Goal\nfix", lambda t: len(t or "") // 4, 1000)
+        self.assertTrue(out[1]["content"].startswith("<environment>E</environment>"))
+        self.assertEqual(out[1]["env"], "<environment>E</environment>")
+        self.assertEqual(out[1]["content"].count("<environment>"), 1)
+        self.assertIn("fix it", out[1]["content"])
+
+    def test_low_effort_thinks_only_on_the_first_step(self):
+        hub = self.hub(["A plan.</think>\n\n" + call("list_dir", path="."), "Done."])
+        s = hub.create(str(self.ws))
+        hub.update(s.id, settings={"effort": "low"})
+        s.settings["approval"] = "all"
+        hub.send(s.id, "look")
+        self.wait_idle(hub, s.id)
+        o1, o2 = (c["opts"] for c in self.engine.calls)
+        self.assertEqual((o1["thinking"], o1["think_budget"]), (True, 384))
+        self.assertEqual((o2["thinking"], o2["think_budget"]), (False, None))
+
+    def test_legacy_thinking_switch_maps_to_effort(self):
+        self.assertEqual(config.effort_of({"thinking": True}), "high")
+        self.assertEqual(config.effort_of({"thinking": False}), "off")
+        self.assertEqual(config.effort_of({"effort": "medium", "thinking": True}), "medium")
+        hub = self.hub([])
+        s = hub.create(str(self.ws))
+        hub.update(s.id, settings={"thinking": True})
+        self.assertEqual(s.settings, {"effort": "high", "approval": "ask"})
+
+    def test_large_chat_is_tidied_in_the_background(self):
+        hub = self.hub([call("read_file", path="big.txt"), "Read it."],
+                       max_context=8192, tidy_delay=0)
+        (self.ws / "big.txt").write_text("\n".join("z" * 70 + str(i) for i in range(300)))
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "read big.txt")
+        self.wait_idle(hub, s.id)
+        self.wait_for(lambda: s.compactions == 1 and not hub._tidying)
+        self.assertEqual(self.engine.prewarmed[0], f"{s.id}~tidy")
+        self.assertEqual(self.engine.prewarmed[1], s.messages)
+        self.assertEqual([it["type"] for it in s.items], ["user", "tool", "assistant"])
+
+    def test_tidying_gives_way_to_the_user(self):
+        hub = self.hub([call("read_file", path="big.txt"), "Read it.", "Next answer."],
+                       max_context=8192, tidy_delay=0.3)
+        (self.ws / "big.txt").write_text("\n".join("z" * 70 + str(i) for i in range(300)))
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "read big.txt")
+        self.wait_idle(hub, s.id)
+        before = list(s.messages)
+        hub.send(s.id, "next")         # the user writes while the tidy waits to start
+        self.wait_idle(hub, s.id)
+        self.wait_for(lambda: not hub._tidying)
+        # the answer to "next" was written with the full, untouched context
+        seen = self.engine.calls[2]["messages"]
+        self.assertEqual(seen[:len(before)], before)
+        self.assertEqual(seen[-1]["content"], "next")
+        self.assertEqual(self.texts(s, "assistant")[-1], "Next answer.")
+
+
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+       b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84"
+       b"\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+class AttachmentTest(HubCase):
+    def setUp(self):
+        super().setUp()
+        self._old_att = config.ATTACH_DIR
+        config.ATTACH_DIR = Path(self.tmp.name) / "attachments"
+
+    def tearDown(self):
+        config.ATTACH_DIR = self._old_att
+        super().tearDown()
+
+    def test_image_is_described_for_the_model_and_shown_to_the_user(self):
+        hub = self.hub(["The list is empty, so len(xs) is 0."])
+        s = hub.create(str(self.ws))
+        a = hub.save_attachment(s.id, PNG, "image/png", "error shot.png")
+        self.assertEqual(a["name"], "error shot.png")
+        hub.send(s.id, "why does this fail?", attachments=[a["id"]])
+        self.wait_idle(hub, s.id)
+        user = s.items[0]
+        self.assertEqual(user["images"][0]["id"], a["id"])
+        self.assertEqual(user["images"][0]["name"], "error shot.png")
+        self.assertEqual(user["text"], "why does this fail?")
+        msg = [m for m in s.messages if m["role"] == "user"][0]
+        self.assertIn("ZeroDivisionError in calc.py", msg["content"])
+        self.assertTrue(msg["content"].startswith("<environment>"))
+        self.assertTrue(self.engine.described[0].endswith(".png"))
+
+    def test_image_without_text_and_bad_uploads(self):
+        hub = self.hub(["I see an error."])
+        s = hub.create(str(self.ws))
+        with self.assertRaises(ValueError):
+            hub.save_attachment(s.id, b"not an image", "image/png")
+        with self.assertRaises(ValueError):
+            hub.save_attachment(s.id, PNG, "application/pdf")
+        a = hub.save_attachment(s.id, PNG, "image/png")
+        hub.send(s.id, "", attachments=[a["id"]])
+        self.wait_idle(hub, s.id)
+        self.assertEqual(s.title, "Image")
+        with self.assertRaises(agent_mod.NotFound):
+            hub.attachment_path(s.id, "../../etc")
+        hub.delete(s.id)
+        self.assertFalse((config.ATTACH_DIR / s.id).exists())

@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="764" viewBox="0 0 1000 764" role="img" aria-labelledby="title desc">
-<title id="title">Hearth workflow</title>
-<desc id="desc">Step I: you ask in VS Code or the browser and can queue follow-ups. Step II: the local MLX model plans the next step; its thinking stays folded away. Step III: Hearth reads, searches and edits files and runs commands. Step IV: risky steps such as deleting, discarding, pushing or sudo always need your approval; you choose how much runs without asking. Step V: at 80 percent of the context window Hearth clears old tool output and then summarizes, keeping recent work verbatim. Output: the answer, the changed files with diffs and a generated commit message.</desc>
+<title id="title">Kopernikus workflow</title>
+<desc id="desc">Step I: you ask in VS Code, the browser or the terminal, can paste screenshots and queue follow-ups. Step II: the local MLX model plans the next step, thinking as much as the effort setting allows. Step III: Kopernikus reads, searches and edits files and runs commands in a sandbox. Step IV: risky steps such as deleting, discarding, pushing, sudo or writing outside the project always need your approval; commands that run without asking can only write inside the project. Step V: while you read, Kopernikus clears old tool output and summarizes earlier work, keeping recent work verbatim, so you never manage the context. Output: the answer, the changed files with diffs and a generated commit message.</desc>
 <style>text{font-family:Arial,Helvetica,sans-serif;fill:#edf0f5}.heading{font-size:26px;font-weight:700}.title{font-size:22px;font-weight:700}.body{font-size:18px;fill:#b9c1cf}.number{font-family:monospace;font-size:16px;fill:#b9c1cf}.tool{font-size:16px;font-weight:700}</style>
 <g shape-rendering="crispEdges">
 <path fill="#12151b" d="M8 0h984v4h4v4h4v748h-4v4h-4v4H8v-4h-4v-4H0V8h4v-4h4z"/>
 <text x="28" y="43" class="heading">From a prompt to a reviewed change</text>
-<text x="28" y="74" class="body">A local model · your safety rules · nothing leaves your Mac</text>
+<text x="28" y="74" class="body">A local model · your safety rules · nothing leaves your computer</text>
 <path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 104h264v4h4v4h4v162h-4v4h-4v4H32v-4h-4v-4H24V112h4v-4h4z"/>
 <rect x="32" y="104" width="40" height="4" fill="#a78bfa"/>
 <rect x="48" y="126" width="20" height="4" fill="#a78bfa"/><rect x="44" y="130" width="28" height="4" fill="#a78bfa"/><rect x="44" y="134" width="4" height="4" fill="#a78bfa"/><rect x="52" y="134" width="4" height="4" fill="#a78bfa"/><rect x="60" y="134" width="4" height="4" fill="#a78bfa"/><rect x="68" y="134" width="4" height="4" fill="#a78bfa"/><rect x="44" y="138" width="28" height="4" fill="#a78bfa"/><rect x="48" y="142" width="20" height="4" fill="#a78bfa"/><rect x="48" y="146" width="8" height="4" fill="#a78bfa"/><rect x="48" y="150" width="4" height="4" fill="#a78bfa"/>
 <text x="92" y="151" class="title">Ask</text>
-<text x="44" y="185" class="tool">VS CODE OR BROWSER</text>
+<text x="44" y="185" class="tool">VS CODE · WEB · CLI</text>
 <text x="280" y="185" class="number" text-anchor="end">I</text>
-<text x="44" y="222" class="body">Type a task in plain words</text>
+<text x="44" y="222" class="body">Type a task, paste a screenshot</text>
 <text x="44" y="250" class="body">Queue follow-ups anytime</text>
 <path d="M306 194h36" fill="none" stroke="#788395" stroke-width="3"/>
 <path fill="#a8b2c2" d="M338 186h4v4h4v4h4v4h-4v4h-4v4h-4z"/>
@@ -23,7 +23,7 @@
 <text x="380" y="185" class="tool">MLX · QWEN3.5</text>
 <text x="616" y="185" class="number" text-anchor="end">II</text>
 <text x="380" y="222" class="body">Plans the next step</text>
-<text x="380" y="250" class="body">Thinking stays folded</text>
+<text x="380" y="250" class="body">Effort from off to high</text>
 <path d="M642 194h36" fill="none" stroke="#788395" stroke-width="3"/>
 <path fill="#a8b2c2" d="M674 186h4v4h4v4h4v4h-4v4h-4v4h-4z"/>
 <path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M704 104h264v4h4v4h4v162h-4v4h-4v4H704v-4h-4v-4H696V112h4v-4h4z"/>
@@ -33,7 +33,7 @@
 <text x="716" y="185" class="tool">FILES · SHELL · GIT</text>
 <text x="952" y="185" class="number" text-anchor="end">III</text>
 <text x="716" y="222" class="body">Reads, searches, edits</text>
-<text x="716" y="250" class="body">Runs commands for you</text>
+<text x="716" y="250" class="body">Runs commands in a sandbox</text>
 <path d="M836 284v24H500v20" fill="none" stroke="#788395" stroke-width="3"/>
 <path fill="#a8b2c2" d="M492 324h16v4h-4v4h-4v4h-4v-4h-4z"/>
 <path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 340h936v4h4v4h4v100h-4v4h-4v4H32v-4h-4v-4H24V348h4v-4h4z"/>
@@ -42,16 +42,16 @@
 <text x="104" y="377" class="title">Ask before risky steps</text>
 <text x="952" y="377" class="number" text-anchor="end">IV</text>
 <text x="104" y="411" class="body">Deleting, discarding, pushing, sudo and writing outside the project always need your OK.</text>
-<text x="104" y="439" class="body">Choose Ask first, Auto-edit or Full auto per chat; agents follow the same rules.</text>
+<text x="104" y="439" class="body">Commands that run without asking are sandboxed: they can only write inside the project.</text>
 <path d="M500 458v38" fill="none" stroke="#788395" stroke-width="3"/>
 <path fill="#a8b2c2" d="M492 496h16v4h-4v4h-4v4h-4v-4h-4z"/>
 <path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 512h936v4h4v4h4v100h-4v4h-4v4H32v-4h-4v-4H24V520h4v-4h4z"/>
 <rect x="32" y="512" width="40" height="4" fill="#6a3fe0"/>
 <rect x="44" y="536" width="28" height="4" fill="#6a3fe0"/><rect x="48" y="540" width="20" height="4" fill="#6a3fe0"/><rect x="52" y="544" width="12" height="4" fill="#6a3fe0"/><rect x="56" y="548" width="4" height="4" fill="#6a3fe0"/><rect x="52" y="556" width="12" height="4" fill="#6a3fe0"/><rect x="52" y="560" width="12" height="4" fill="#6a3fe0"/>
-<text x="104" y="549" class="title">Keep the context in budget</text>
+<text x="104" y="549" class="title">Context that tidies itself</text>
 <text x="952" y="549" class="number" text-anchor="end">V</text>
-<text x="104" y="583" class="body">At 80 % of the window Hearth clears old tool output first, then summarizes the chat.</text>
-<text x="104" y="611" class="body">Recent work stays word for word, so long sessions keep going.</text>
+<text x="104" y="583" class="body">While you read, Kopernikus clears old tool output and summarizes earlier work.</text>
+<text x="104" y="611" class="body">Recent work stays word for word; you never have to manage the context.</text>
 <path d="M500 630v38" fill="none" stroke="#788395" stroke-width="3"/>
 <path fill="#a8b2c2" d="M492 668h16v4h-4v4h-4v4h-4v-4h-4z"/>
 <path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 684h936v4h4v4h4v52h-4v4h-4v4H32v-4h-4v-4H24V692h4v-4h4z"/>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320" role="img" aria-labelledby="title desc">
-<title id="title">Hearth interface previews</title>
-<desc id="desc">Three schematic previews. Compact activity: after a turn, all steps fold into one line such as worked for 14 seconds, edited 2 files, followed by the answer and a card listing the changed files. Message queue: messages typed while Hearth works wait in a short queue above the composer and can be sent right away. Context window: token use rises during a long session and drops to about 35 percent each time it reaches 80 percent and Hearth compacts the chat.</desc>
+<title id="title">Kopernikus interface previews</title>
+<desc id="desc">Three schematic previews. Compact activity: after a turn, all steps fold into one line such as worked for 14 seconds, edited 2 files, followed by the answer and a card listing the changed files. Message queue: messages typed while Kopernikus works wait in a short queue above the composer and can be sent right away. Self-tidying context: token use rises during a long session; whenever it is above half the window after a turn, Kopernikus tidies the chat in the background while you read, back to about 35 percent.</desc>
 <style>text{font-family:Arial,Helvetica,sans-serif;fill:#edf0f5}.title{font-size:20px;font-weight:700}.note{font-size:14px;fill:#b9c1cf}.ui{font-size:14px;fill:#b9c1cf}.uib{font-size:14px;font-weight:700}.tiny{font-size:12px;fill:#b9c1cf}</style>
 <path fill="#12151b" d="M12 0h976v6h6v6h6v296h-6v6h-6v6H12v-6h-6v-6H0V12h6v-6h6z"/>
 <g shape-rendering="crispEdges">
@@ -36,23 +36,24 @@
 <path fill="#6a3fe0" d="M602 224h16v2h2v2h2v12h-2v2h-2v2H602v-2h-2v-2H598V228h2v-2h2z"/>
 <rect x="609" y="229" width="2" height="2" fill="#edf0f5"/><rect x="607" y="231" width="6" height="2" fill="#edf0f5"/><rect x="605" y="233" width="2" height="2" fill="#edf0f5"/><rect x="609" y="233" width="2" height="2" fill="#edf0f5"/><rect x="613" y="233" width="2" height="2" fill="#edf0f5"/><rect x="609" y="235" width="2" height="2" fill="#edf0f5"/><rect x="609" y="237" width="2" height="2" fill="#edf0f5"/>
 <path d="M700 84V244H956" fill="none" stroke="#788395" stroke-width="2"/>
-<path d="M702 124H952" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M702 169H952" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="6 4"/>
 <path d="M702 192H952" fill="none" stroke="#3b4352" stroke-width="2" stroke-dasharray="6 4"/>
-<path d="M708 232H726V214H744V199H762V178H780V162H798V142H816V124V192H834V174H852V154H870V136H888V124V192H906V176H924" fill="none" stroke="#17191e" stroke-width="7"/>
-<path d="M708 232H726V214H744V199H762V178H780V162H798V142H816V124V192H834V174H852V154H870V136H888V124V192H906V176H924" fill="none" stroke="#cdb0ff" stroke-width="3"/>
+<path d="M708 232H726V214H744V198H762V180H780V160V192H798V175H816V157V192H834V174H852V158V192H870V178H888" fill="none" stroke="#17191e" stroke-width="7"/>
+<path d="M708 232H726V214H744V198H762V180H780V160V192H798V175H816V157V192H834V174H852V158V192H870V178H888" fill="none" stroke="#cdb0ff" stroke-width="3"/>
+<rect x="776" y="188" width="8" height="8" fill="#f1e9ff"/>
 <rect x="812" y="188" width="8" height="8" fill="#f1e9ff"/>
-<rect x="884" y="188" width="8" height="8" fill="#f1e9ff"/>
+<rect x="848" y="188" width="8" height="8" fill="#f1e9ff"/>
 </g>
 <text x="44" y="58" class="title">Compact activity</text>
 <text x="368" y="58" class="title">Message queue</text>
-<text x="692" y="58" class="title">Context window</text>
+<text x="692" y="58" class="title">Self-tidying context</text>
 <text x="60" y="135" class="ui">Worked for 14 s · edited 2 files</text>
 <text x="58" y="225" class="uib">2 files changed</text>
 <text x="226" y="225" class="uib" style="fill:#73c991">+12</text>
 <text x="262" y="225" class="uib" style="fill:#f48771">−3</text>
-<text x="368" y="136" class="tiny">2 queued · sent when Hearth is done</text>
-<text x="954" y="118" class="tiny" text-anchor="end">80 %</text>
+<text x="368" y="136" class="tiny">2 queued · sent when Kopernikus is done</text>
+<text x="954" y="163" class="tiny" text-anchor="end">50 %</text>
 <text x="954" y="186" class="tiny" text-anchor="end">35 %</text>
-<text x="824" y="214" class="tiny">compacted</text>
+<text x="768" y="234" class="tiny">tidied while you read</text>
 <text x="500" y="300" class="note" text-anchor="middle">schematic previews</text>
 </svg>

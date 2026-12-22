@@ -1,86 +1,104 @@
-<p><img src="docs/assets/hearth-icon.svg" alt="Hearth pixel icon: a violet flame burning on hearth stones" width="96"></p>
+<p><img src="docs/assets/kopernikus-icon.svg" alt="Kopernikus pixel icon: a violet planet with a golden ring among small stars" width="96"></p>
 
-# Hearth
+# Kopernikus
 
-**A local coding agent for your Mac**
+**A local coding agent for macOS and Linux**
 
-Ask Hearth to explain, fix or build something in your project, and it reads files,
-edits code and runs commands, like Codex or Claude Code. The model runs on your Mac
-with Apple's MLX, so nothing leaves your machine and no Ollama is needed. Use it in
-VS Code or in the browser.
+Ask Kopernikus to explain, fix or build something in your project, and it reads files,
+edits code and runs commands, like Codex or Claude Code. The model runs on your own
+computer with Apple's MLX, so nothing leaves your machine and no Ollama is needed.
+Use it in VS Code, in the browser or in the terminal.
 
-![Pixel schematic: VS Code or the browser talks to the Hearth agent, which reads, edits, runs and commits in your project and uses a local MLX model on the GPU; everything stays on your Mac](docs/assets/banner.svg)
+![Pixel schematic: a pixel astronomer next to a diagram. VS Code, the browser or the terminal talks to the Kopernikus agent, which reads, edits, runs and commits in your project and uses a local MLX model on the GPU; everything stays on your computer](docs/assets/banner.svg)
 
 ## How it works
 
-![Hearth workflow: ask in VS Code or the browser, the local model plans the next step, Hearth reads, edits and runs commands, risky steps need your approval, the context is compacted when it gets full, and you get the answer, the changed files and a commit message](docs/assets/workflow.svg)
+![Kopernikus workflow: ask in VS Code, the browser or the terminal, the local model plans the next step, Kopernikus reads, edits and runs commands in a sandbox, risky steps need your approval, the context tidies itself while you read, and you get the answer, the changed files and a commit message](docs/assets/workflow.svg)
 
-Hearth works in steps: the model decides what to look at or change, Hearth runs that
-tool in your project folder, and the result goes back to the model until the task is
-done. Each turn shows as one compact line; open it to see every step, command output
+Kopernikus works in steps: the model decides what to look at or change, Kopernikus runs
+that tool in your project folder, and the result goes back to the model until the task
+is done. Each turn shows as one compact line; open it to see every step, command output
 and diff.
 
-![Schematic previews: the compact activity line of a finished turn, the message queue above the composer, and the context window being compacted at 80 percent](docs/assets/previews.svg)
+![Schematic previews: the compact activity line of a finished turn, the message queue above the composer, and the context being tidied in the background whenever it passes half the window](docs/assets/previews.svg)
 
 ## Install
 
-You need a Mac with Apple silicon and 16 GB of memory or more, Git, and Python 3.10
-or newer. VS Code is optional.
+| | macOS | Linux |
+|---|---|---|
+| Machine | Apple silicon, 16 GB of memory or more | x86_64 or arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later); an NVIDIA GPU makes it fast, the CPU works but is slow |
+| Software | Git, Python 3.11 or newer | Git, Python 3.11 or newer, optionally bubblewrap for the sandbox |
+
+VS Code is optional on both.
 
 ```bash
-git clone https://github.com/JMittelbach/hearth.git
-cd hearth
+git clone https://github.com/JMittelbach/kopernikus.git
+cd kopernikus
 ./install.sh
 ```
 
-The installer puts everything in `~/.hearth`: a Python environment, the `hearth`
-command, a background service that serves the web app at <http://127.0.0.1:7878>
-and starts when you log in, and the VS Code extension. If the default model
-(Qwen3.5-9B, 4 bit, about 6 GB) is not on your Mac yet, it offers to download it.
+The installer puts everything in `~/.kopernikus`: a Python environment, the `kopernikus`
+and `kop` commands, a background service that serves the web app at
+<http://127.0.0.1:7878> and starts when you log in (launchd on macOS, systemd on Linux),
+and the VS Code extension. If the default model (Qwen3.5-9B, 4 bit, about 6 GB) is not
+on your computer yet, it offers to download it. On Linux it picks the MLX build for
+your GPU (CUDA 12 or 13) or the CPU, and without a GPU it suggests the smaller
+Qwen3.5-4B.
 
 <details>
 <summary>One-line install, updates and removal</summary>
 
-To install without cloning first (the source goes to `~/.hearth/src`):
+To install without cloning first (the source goes to `~/.kopernikus/src`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JMittelbach/hearth/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JMittelbach/kopernikus/main/install.sh | bash
 ```
 
-`hearth update` pulls the latest version from GitHub and runs the installer again.
-Your chats and settings stay.
+`kop update` pulls the latest version from GitHub and runs the installer again.
+Your chats and settings stay. To choose the MLX build on Linux yourself, run
+`KOPERNIKUS_MLX=cpu ./install.sh` (or `cuda12`, `cuda13`).
 
-`./uninstall.sh` removes the service, the command and the extension. Chats and
-settings in `~/.hearth` stay unless you add `--purge`. Models stay in the Hugging
+`./uninstall.sh` removes the service, the commands and the extension. Chats and
+settings in `~/.kopernikus` stay unless you add `--purge`. Models stay in the Hugging
 Face cache (`~/.cache/huggingface`).
 
 </details>
 
 ## Use it
 
-![Hearth in the browser: the file tree of a small project on the left; in the chat, a finished turn folded into one line (worked for 17 s, edited 1 file, ran 3 commands, read 2 files), the answer, and the changed file with its diff](docs/assets/screenshot.png)
+![Kopernikus in the browser: the chat list on the left with titles the model wrote, such as Fix the add function; in the chat, a finished turn folded into one line (worked for 11 s, edited 1 file, ran 3 commands, read 3 files), the answer, and the changed file with its diff; below, the composer with the approval mode Approve for me and the model picker](docs/assets/screenshot.png)
 
-**In VS Code**, click the flame in the activity bar. Hearth works in the open folder.
-Select code and press `⌘⌥L` to add it to the chat; file names in the steps open the
-file at that line.
+**In VS Code**, click the planet in the activity bar. Kopernikus works in the open
+folder. Select code and press `⌘⌥L` (`Ctrl+Alt+L` on Linux) to add it to the chat; file
+names in the steps open the file at that line.
 
-**In the browser**, run `hearth open`. The bar on the left switches between chats,
-files, source control and agents (`⌘1`–`⌘4`). In Safari, *File → Add to Dock* turns
-Hearth into an app of its own.
+**In the browser**, run `kop open`. The bar on the left switches between chats, files,
+source control and agents. In Safari, *File → Add to Dock* turns Kopernikus into an
+app of its own; in Chrome, *Install page as app* does the same.
 
-While Hearth works, press Enter to queue a follow-up; it is sent when the turn ends.
-`⌘Enter` (or *Send now* in the queue) hands it to Hearth at its next step instead.
-`Esc` stops the turn.
+**In the terminal**, run `kop` in your project folder, or `kop "fix the failing test"`
+to start with a request. Type `/` for commands such as `/model`, `/effort`, `/mode`,
+`/resume`, `/diff` and `/commit`. `kop exec "…"` runs one request without the chat UI
+and prints the answer, for scripts.
 
-### Safety rules
+![Kopernikus in the terminal: tool steps as compact lines (read calc.py, ran the tests, the assertion error), the model's explanation, and an approval box asking "Apply this edit?" with the diff and the options Yes, Yes allow all edits in this chat, and No and tell Kopernikus what to do instead](docs/assets/terminal.png)
 
-Choose per chat how much Hearth may do without asking:
+While Kopernikus works, press Enter to queue a follow-up; it is sent when the turn
+ends. `⌘Enter` in the browser (`Ctrl+Enter` on Linux) or `Alt+Enter` in the terminal
+hands it to Kopernikus at its next step instead. `Esc` stops the turn. Paste a
+screenshot or drop an image into the composer (`Ctrl+V` in the terminal), and the
+model looks at it.
+
+### Approvals and the sandbox
+
+Choose per chat how much Kopernikus may do without asking, in the composer or with
+`Shift+Tab` in the terminal:
 
 | Mode | Edits files | Runs commands |
 |---|---|---|
-| Ask first | asks | asks; read-only commands such as `ls` or `git status` run freely |
+| Read only | asks | asks; read-only commands such as `ls` or `git status` run freely |
 | Auto-edit | freely | asks |
-| Full auto | freely | freely |
+| Approve for me | freely | freely |
 
 Some actions always need your OK, in every mode and for agents: deleting files,
 discarding changes or rewriting git history, pushing to a remote, commands with
@@ -88,87 +106,96 @@ discarding changes or rewriting git history, pushing to a remote, commands with
 *Settings → Permissions*. When you approve a command, *Always allow* remembers it for
 that chat; commands you trust everywhere, such as `npm test`, go in the settings.
 
-### Context window
+Commands that run without asking run in the operating system's sandbox (Seatbelt on
+macOS, bubblewrap on Linux): they can write only inside the project, temporary folders
+and build caches, and read-only commands can neither write nor use the network. If the
+sandbox stops a command, Kopernikus asks whether it may run outside it. Saying no
+ends the turn, as in Codex: tell Kopernikus what to do instead.
 
-The ring in the composer shows how much of the model's context window the chat
-uses, for example `3.3k / 64k` tokens. Everything the model sees counts: your
-messages, its answers, file contents and command output.
+### Context that tidies itself
 
-When a chat reaches 80 % of the window, Hearth compacts it in tiers, cheapest first:
+Everything the model sees counts towards its context window: your messages, its
+answers, file contents and command output. You never have to manage it. After a turn,
+while you read, Kopernikus tidies a chat that fills more than half the window: old
+tool output becomes a one-line note (Kopernikus reads a file again when it needs it),
+and if that is not enough, the model writes a structured summary of the earlier work.
+Your latest request and the most recent steps stay word for word, and the next message
+starts right away. If a single long turn fills the window, the same happens on the
+spot. `/compact` or *Compact now* does it by hand. The window size (16k to 128k tokens)
+is a setting: larger windows need more memory and get slower when full.
 
-1. **Clear old tool output.** File contents and command output from earlier steps
-   become a one-line note. The conversation itself stays word for word, and Hearth
-   can read a file again when it needs it.
-2. **Summarize.** If that is not enough, the model writes a structured summary (goal,
-   your instructions, what is done, what is next) that replaces older turns. The
-   latest request and the most recent steps stay verbatim.
-3. **Trim.** As a last resort, the largest remaining outputs are cut to their head
-   and tail.
+### Reasoning effort
 
-Compaction aims for about a third of the window, so it is rare, and a divider in the
-chat shows what was compacted. Run it yourself with `/compact` or *Compact now* in
-the context popover. The window size (16k to 128k tokens) is a setting: larger
-windows need more memory and get slower when full.
+Models that can think, such as Qwen3.5, get an effort setting in the model menu: off,
+low, medium or high. Kopernikus detects whether a model can think and shows the setting
+only then. The thinking stays folded into one line you can open.
 
 ### Agents
 
 Agents are tasks that run on their own, for example fixing failing tests every
 morning or reviewing the day's changes. In the Agents view, start from a template or
-from scratch, then choose a project, a schedule (manual, every few hours or daily)
-and how much the agent may do without asking. Every run is a chat you can open and
+from scratch, then choose a project, a schedule (manual, every few hours or daily) and
+how much the agent may do without asking. Every run is a chat you can open and
 continue. The badge shows runs waiting for your approval, and a notification tells
 you when a run finishes.
 
 ### Source control
 
 The source control panel lists changed files with their diffs. Check the files you
-want, let the model write the commit message from the diff, and commit. Pull, push
-and branches are there too.
+want, let the model write the commit message from the diff, and commit. Pull, push and
+branches are there too. New chats get a short title from the model, so the chat list
+reads like a history of your work.
 
-## Models
+## Models and speed
 
-Hearth runs MLX models from Hugging Face. The default,
-`mlx-community/Qwen3.5-9B-4bit`, takes about 6 GB of memory plus its cache. On an
-M5 Pro it reads about 800 tokens/s and writes about 35 tokens/s.
+Kopernikus runs MLX models from Hugging Face. The default,
+`mlx-community/Qwen3.5-9B-4bit`, takes about 6 GB of memory plus its cache and can
+look at images. On an M5 Pro it reads about 800 tokens/s and writes 35 to 55 tokens/s;
+the first word of an answer arrives after about 0.2 s in a new chat and 0.1 s in a
+follow-up.
 
 ```bash
-hearth pull mlx-community/<model> --use   # download a model and make it the default
-hearth models                             # list downloaded models
+kop pull mlx-community/<model> --use   # download a model and make it the default
+kop models                             # list downloaded models
 ```
 
-The model loads with the first message and unloads after 20 minutes without use
-(configurable), so the idle service needs little memory. For each chat Hearth keeps
-a snapshot of the model's cache, so a follow-up starts in a few seconds instead of
-re-reading the whole chat. [bench/RESULTS.md](bench/RESULTS.md) compares this with
-Ollama.
+The model loads while you type your first message and unloads after 20 minutes
+without use (configurable), so the idle service needs little memory. The system prompt is
+processed once and shared by all chats, and each chat keeps a snapshot of the model's
+cache, so a follow-up never re-reads the whole chat. [bench/RESULTS.md](bench/RESULTS.md)
+compares this with Ollama.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `hearth open` | Open the web app; starts the service if needed |
-| `hearth status` | Show whether Hearth runs and which model is loaded |
-| `hearth models` | List downloaded models |
-| `hearth pull <model>` | Download a model; `--use` makes it the default |
-| `hearth update` | Update from GitHub and reinstall |
-| `hearth serve` | Run the service in the foreground |
+| `kop` | Chat in the terminal about the current folder; `kop "…"` starts with a request |
+| `kop exec "…"` | One request without the chat UI (`--mode read\|auto\|full`, `--yes` to allow what needs approval) |
+| `kop open` | Open the web app; starts the service if needed |
+| `kop status` | Show whether Kopernikus runs and which model is loaded |
+| `kop models` | List downloaded models |
+| `kop pull <model>` | Download a model; `--use` makes it the default |
+| `kop update` | Update from GitHub and reinstall |
+| `kop serve` | Run the service in the foreground |
 
-Settings are in the app (gear icon) and in `~/.hearth/config.json`; logs are in
-`~/.hearth/logs`.
+Settings are in the app (gear icon) and in `~/.kopernikus/config.json`; logs are in
+`~/.kopernikus/logs`.
 
 ## Privacy
 
-Hearth listens only on 127.0.0.1 and refuses requests from other websites. Chats
-are stored in `~/.hearth`. Nothing is sent anywhere, apart from model downloads from
-Hugging Face.
+Kopernikus listens only on 127.0.0.1. It refuses requests from other websites, and the
+VS Code extension proves itself with a token only your user account can read. Chats
+are stored in `~/.kopernikus`. Nothing is sent anywhere, apart from model downloads
+from Hugging Face.
 
 ## Development
 
 ```bash
-~/.hearth/venv/bin/python -m unittest discover tests
+~/.kopernikus/venv/bin/python -m unittest discover tests
 python3 scripts/readme_art.py   # regenerate the pixel art in docs/assets
 ```
 
-The service is plain Python (a standard-library HTTP server, MLX for the model).
-The web app in `hearth/web` is HTML, CSS and JavaScript without dependencies, and
-`vscode/` is the extension, packaged by `scripts/build_vsix.py` without Node.
+The service is plain Python (a standard-library HTTP server, MLX for the model). The
+web app in `kopernikus/web` is HTML, CSS and JavaScript without dependencies, the
+terminal UI uses prompt_toolkit and rich, and `vscode/` is the extension, packaged by
+`scripts/build_vsix.py` without Node.

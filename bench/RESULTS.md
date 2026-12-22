@@ -1,4 +1,4 @@
-# Hearth benchmark: mlx-community/Qwen3.5-9B-4bit (MLX) vs qwen3.5:9b (Ollama 0.40.19)
+# Kopernikus benchmark: mlx-community/Qwen3.5-9B-4bit (MLX) vs qwen3.5:9b (Ollama 0.40.19)
 
 Apple M5 Pro, 48 GB, macOS 26.5.1, MLX 0.33.0, prefill step 2048
 

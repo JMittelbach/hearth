@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "vscode"
-FILES = ["package.json", "extension.js", "README.md", "media/hearth.svg"]
+FILES = ["package.json", "extension.js", "README.md", "media/kopernikus.svg"]
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

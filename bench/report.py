@@ -18,7 +18,7 @@ def main():
     if not (o and m):
         sys.exit("need results/ollama.json and results/mlx%s.json" % tag)
     mc = m["machine"]
-    print(f"# Hearth benchmark: {m['model']} (MLX) vs {o['model']} (Ollama "
+    print(f"# Kopernikus benchmark: {m['model']} (MLX) vs {o['model']} (Ollama "
           f"{o['info']['version']})\n")
     print(f"{mc['chip']}, {mc['ram_gb']} GB, macOS {mc['macos']}, "
           f"MLX {m['info']['mlx']}, prefill step {m['prefill_step']}\n")

@@ -3,17 +3,18 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hearth"
-version = "0.2.0"
-description = "A local coding agent for your Mac, powered by MLX"
-requires-python = ">=3.10"
-dependencies = ["mlx-lm>=0.32.2,<0.33"]
+name = "kopernikus"
+version = "0.3.0"
+description = "A local coding agent for macOS and Linux, powered by MLX"
+requires-python = ">=3.11"
+dependencies = ["mlx-lm>=0.32.2,<0.33", "rich>=13.7", "prompt_toolkit>=3.0.43", "pillow>=10.0", "requests>=2.31"]
 
 [project.scripts]
-hearth = "hearth.cli:main"
+kopernikus = "kopernikus.cli:main"
+kop = "kopernikus.cli:main"
 
 [tool.setuptools]
-packages = ["hearth", "hearth.web"]
+packages = ["kopernikus", "kopernikus.web"]
 
 [tool.setuptools.package-data]
-"hearth.web" = ["*.html", "*.js", "*.css", "*.svg"]
+"kopernikus.web" = ["*.html", "*.js", "*.css", "*.svg"]

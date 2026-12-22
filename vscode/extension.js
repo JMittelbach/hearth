@@ -1,6 +1,6 @@
 "use strict";
-/* Hearth for VS Code: shows the Hearth UI in a sidebar view or an editor tab.
-   The UI is served by the local Hearth service; this extension fetches its page,
+/* Kopernikus for VS Code: shows the Kopernikus UI in a sidebar view or an editor tab.
+   The UI is served by the local Kopernikus service; this extension fetches its page,
    scripts and styles each time a view opens, so the UI always matches the
    installed service. */
 const vscode = require("vscode");
@@ -11,10 +11,10 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs");
 
-const LABEL = "local.hearth";
+const LABEL = "local.kopernikus";
 
 function baseUrl() {
-  return vscode.workspace.getConfiguration("hearth").get("url", "http://127.0.0.1:7878").replace(/\/+$/, "");
+  return vscode.workspace.getConfiguration("kopernikus").get("url", "http://127.0.0.1:7878").replace(/\/+$/, "");
 }
 
 function get(url, timeout = 2500) {
@@ -30,6 +30,16 @@ function get(url, timeout = 2500) {
     req.on("timeout", () => req.destroy(new Error("timed out")));
     req.on("error", reject);
   });
+}
+
+/** The per-install token the service asks of VS Code webviews (created by the service). */
+function readToken() {
+  const home = process.env.KOPERNIKUS_HOME || path.join(os.homedir(), ".kopernikus");
+  try {
+    return fs.readFileSync(path.join(home, "token"), "utf8").trim();
+  } catch {
+    return "";
+  }
 }
 
 function themeKind() {
@@ -82,9 +92,9 @@ async function buildHtml() {
   try {
     index = await get(url + "/");
   } catch (e) {
-    return messageHtml("Hearth is not running",
-      `The Hearth service is not reachable at <code>${escHtml(url)}</code> (${escHtml(e.message)}).`,
-      [{ type: "start", label: "Start Hearth" }, { type: "retry", label: "Try again" }]);
+    return messageHtml("Kopernikus is not running",
+      `The Kopernikus service is not reachable at <code>${escHtml(url)}</code> (${escHtml(e.message)}).`,
+      [{ type: "start", label: "Start Kopernikus" }, { type: "retry", label: "Try again" }]);
   }
   const head = (index.match(/<head[^>]*>([\s\S]*?)<\/head>/) || [, ""])[1];
   const sheets = [...head.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map((m) => m[1]);
@@ -96,7 +106,7 @@ async function buildHtml() {
       Promise.all(scripts.map((p) => get(url + p))),
     ]);
   } catch (e) {
-    return messageHtml("Hearth could not be loaded", `Loading the interface failed (${escHtml(e.message)}).`,
+    return messageHtml("Kopernikus could not be loaded", `Loading the interface failed (${escHtml(e.message)}).`,
       [{ type: "retry", label: "Try again" }]);
   }
   const nonce = crypto.randomBytes(16).toString("base64");
@@ -105,28 +115,31 @@ async function buildHtml() {
   const body = (index.match(/<body[^>]*>([\s\S]*)<\/body>/) || [, ""])[1]
     .replace(/<script[^>]*><\/script>/g, "")
     .replace(/(src|href)="\/static\//g, `$1="${url}/static/`);
-  const cfg = JSON.stringify({ api: url, embed: "vscode", workspace: workspaceFolder(), theme: themeKind() })
-    .replace(/</g, "\\u003c");
+  const cfg = JSON.stringify({ api: url, embed: "vscode", workspace: workspaceFolder(), theme: themeKind(),
+    token: readToken() }).replace(/</g, "\\u003c");
   const safe = (code) => code.replace(/<\/script/gi, "<\\/script");
   const styles = css.map((c) => `<style>${c.replace(/<\/style/gi, "<\\/style")}</style>`).join("");
   return page(csp, styles,
-    `${body}<script nonce="${nonce}">window.HEARTH_CONFIG=${cfg};</script>` +
+    `${body}<script nonce="${nonce}">window.KOPERNIKUS_CONFIG=${cfg};</script>` +
     js.map((code) => `<script nonce="${nonce}">${safe(code)}</script>`).join(""));
 }
 
-function hearthBinary() {
-  return [path.join(os.homedir(), ".local/bin/hearth"), path.join(os.homedir(), ".hearth/venv/bin/hearth")]
+function kopernikusBinary() {
+  return [path.join(os.homedir(), ".local/bin/kopernikus"), path.join(os.homedir(), ".kopernikus/venv/bin/kopernikus")]
     .find((p) => fs.existsSync(p));
 }
 
 function startDaemon() {
   const uid = os.userInfo().uid;
+  const [cmd, args] = process.platform === "darwin"
+    ? ["launchctl", ["kickstart", `gui/${uid}/${LABEL}`]]
+    : ["systemctl", ["--user", "start", "kopernikus.service"]];
   return new Promise((resolve) => {
-    cp.execFile("launchctl", ["kickstart", `gui/${uid}/${LABEL}`], (err) => {
+    cp.execFile(cmd, args, (err) => {
       if (err) {
-        const bin = hearthBinary();
+        const bin = kopernikusBinary();
         if (!bin) {
-          vscode.window.showErrorMessage("Hearth is not installed. Run ./install.sh in your Hearth checkout.");
+          vscode.window.showErrorMessage("Kopernikus is not installed. Run ./install.sh in your Kopernikus checkout.");
           return resolve(false);
         }
         const child = cp.spawn(bin, ["serve"], { detached: true, stdio: "ignore" });
@@ -135,7 +148,7 @@ function startDaemon() {
       let tries = 0;
       const poll = () => get(baseUrl() + "/api/status", 800).then(() => resolve(true), () => {
         if (++tries > 40) {
-          vscode.window.showErrorMessage("Hearth did not start. See ~/.hearth/logs/hearth.log");
+          vscode.window.showErrorMessage("Kopernikus did not start. See ~/.kopernikus/logs/kopernikus.log");
           resolve(false);
         } else setTimeout(poll, 250);
       });
@@ -144,7 +157,7 @@ function startDaemon() {
   });
 }
 
-class Hearth {
+class Kopernikus {
   constructor(context) {
     this.context = context;
     this.webviews = new Set();
@@ -155,7 +168,7 @@ class Hearth {
     webview.options = { enableScripts: true, localResourceRoots: [] };
     this.webviews.add(webview);
     webview.onDidReceiveMessage((m) => this.onMessage(m, webview));
-    webview.html = messageHtml("Hearth", "Loading…", []);
+    webview.html = messageHtml("Kopernikus", "Loading…", []);
     webview.html = await buildHtml();
   }
 
@@ -175,7 +188,7 @@ class Hearth {
         await vscode.env.openExternal(vscode.Uri.parse(m.url));
       }
     } catch (e) {
-      vscode.window.showErrorMessage("Hearth: " + (e.message || e));
+      vscode.window.showErrorMessage("Kopernikus: " + (e.message || e));
     }
   }
 
@@ -190,15 +203,15 @@ class Hearth {
   /** Show the sidebar view (opening it if needed), then send it a message. */
   async reveal(msg) {
     const fresh = !this.view;
-    if (fresh) await vscode.commands.executeCommand("hearth.chat.focus");
+    if (fresh) await vscode.commands.executeCommand("kopernikus.chat.focus");
     else this.view.show(true);
     if (msg) setTimeout(() => this.post(msg), fresh ? 900 : 50);
   }
 
   openPanel() {
-    const panel = vscode.window.createWebviewPanel("hearth.panel", "Hearth", vscode.ViewColumn.Beside,
+    const panel = vscode.window.createWebviewPanel("kopernikus.panel", "Kopernikus", vscode.ViewColumn.Beside,
       { enableScripts: true, retainContextWhenHidden: true });
-    panel.iconPath = vscode.Uri.file(path.join(this.context.extensionPath, "media", "hearth.svg"));
+    panel.iconPath = vscode.Uri.file(path.join(this.context.extensionPath, "media", "kopernikus.svg"));
     panel.onDidDispose(() => this.webviews.delete(panel.webview));
     this.attach(panel.webview);
   }
@@ -212,30 +225,30 @@ class Hearth {
 }
 
 function activate(context) {
-  const hearth = new Hearth(context);
+  const kopernikus = new Kopernikus(context);
   const cmd = (id, fn) => vscode.commands.registerCommand(id, fn);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("hearth.chat", hearth, { webviewOptions: { retainContextWhenHidden: true } }),
-    cmd("hearth.open", () => hearth.openPanel()),
-    cmd("hearth.newSession", () => hearth.reveal({ type: "newSession" })),
-    cmd("hearth.agents", () => hearth.reveal({ type: "agents" })),
-    cmd("hearth.settings", () => hearth.reveal({ type: "settings" })),
-    cmd("hearth.reload", () => hearth.reloadAll()),
-    cmd("hearth.openBrowser", () => vscode.env.openExternal(vscode.Uri.parse(baseUrl() + "/"))),
-    cmd("hearth.start", async () => { if (await startDaemon()) await hearth.reloadAll(); }),
-    cmd("hearth.addSelection", async () => {
+    vscode.window.registerWebviewViewProvider("kopernikus.chat", kopernikus, { webviewOptions: { retainContextWhenHidden: true } }),
+    cmd("kopernikus.open", () => kopernikus.openPanel()),
+    cmd("kopernikus.newSession", () => kopernikus.reveal({ type: "newSession" })),
+    cmd("kopernikus.agents", () => kopernikus.reveal({ type: "agents" })),
+    cmd("kopernikus.settings", () => kopernikus.reveal({ type: "settings" })),
+    cmd("kopernikus.reload", () => kopernikus.reloadAll()),
+    cmd("kopernikus.openBrowser", () => vscode.env.openExternal(vscode.Uri.parse(baseUrl() + "/"))),
+    cmd("kopernikus.start", async () => { if (await startDaemon()) await kopernikus.reloadAll(); }),
+    cmd("kopernikus.addSelection", async () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed || ed.selection.isEmpty) return;
       const sel = ed.selection;
       const rel = vscode.workspace.asRelativePath(ed.document.uri);
       const lines = sel.start.line === sel.end.line ? `${sel.start.line + 1}` : `${sel.start.line + 1}-${sel.end.line + 1}`;
       const text = `${rel}:${lines}\n\`\`\`${ed.document.languageId}\n${ed.document.getText(sel)}\n\`\`\`\n`;
-      const fresh = !hearth.view;
-      await hearth.reveal({ type: "insert", text });
-      setTimeout(() => hearth.post({ type: "focus" }), fresh ? 1000 : 120);
+      const fresh = !kopernikus.view;
+      await kopernikus.reveal({ type: "insert", text });
+      setTimeout(() => kopernikus.post({ type: "focus" }), fresh ? 1000 : 120);
     }),
-    vscode.window.onDidChangeActiveColorTheme(() => hearth.post({ type: "theme", theme: themeKind() })),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => hearth.reloadAll()),
+    vscode.window.onDidChangeActiveColorTheme(() => kopernikus.post({ type: "theme", theme: themeKind() })),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => kopernikus.reloadAll()),
   );
 }
 
