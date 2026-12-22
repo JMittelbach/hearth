@@ -232,12 +232,19 @@
     return Math.max(0, end - t.user.time);
   }
 
+  function loadingText() {
+    const e = S.engine || {};
+    if (e.state !== "downloading") return "Loading the model…";
+    const name = H.modelLabel ? H.modelLabel(e.model) : H.shortModel(e.model);
+    return `Downloading ${name} · ` + (e.download && H.downloadLine ? H.downloadLine(e.download) : "starting…");
+  }
+
   function liveLabel(t) {
     const r = S.run || {};
     const lastItem = t.items[t.items.length - 1];
     switch (r.phase) {
       case "queued": return { text: "Waiting for another agent to finish" };
-      case "loading": return { text: "Loading the model…" };
+      case "loading": return { text: loadingText() };
       case "waiting": return { text: "Waiting for the model, it is busy with another chat…" };
       case "prefill":
         return r.total > 1500 ? { text: `Reading context · ${H.num(r.done)} / ${H.num(r.total)} tokens` } : { text: "Thinking…" };
@@ -318,8 +325,16 @@
     return el;
   }
 
+  // The live line follows the download as the status comes in, like the model chip.
+  H.refreshLoading = function () {
+    if (!running() || !S.run || S.run.phase !== "loading") return;
+    const lab = document.querySelector(".activity.live .a-label");
+    if (lab) lab.textContent = loadingText();
+  };
+
   setInterval(() => {
     if (!running()) return;
+    H.refreshLoading();
     const now = Date.now() / 1000;
     document.querySelectorAll(".activity.live .a-time").forEach((n) => {
       const since = parseFloat(n.dataset.since);
@@ -919,7 +934,7 @@
     w.classList.toggle("show", empty && (!S.sid || !!S.session));
     w.textContent = "";
     if (!empty) return;
-    const model = S.engine ? H.shortModel(S.engine.model) : "a local model";
+    const model = S.engine ? S.engine.label || H.shortModel(S.engine.model) : "a local model";
     if (S.session && S.session.kind === "agent") {
       w.append(h("div", { class: "w-wait" }, h("span", { class: "spin" }),
         S.run && S.run.phase === "queued" ? "Queued: waiting for another agent to finish…" : "Starting…"));
@@ -934,9 +949,11 @@
       return;
     }
     const ws = S.session ? S.session.workspace : VS ? CFG.workspace : S.project;
+    const banner = modelBanner();
     if (ws) {
       w.append(mark, h("h2", {}, "What should we work on?"),
         h("p", {}, "In ", h("b", {}, H.base(ws)), ` · runs locally with ${model}`));
+      if (banner) w.append(banner);
       const cards = h("div", { class: "cards two" });
       for (const [title, text] of SUGGESTIONS) {
         cards.append(h("button", { class: "card suggest", type: "button", onclick: () => submit(text) }, h("b", {}, title), h("span", {}, text)));
@@ -949,9 +966,31 @@
       w.append(mark, h("h2", {}, "What are we working on?"),
         h("p", {}, `Kopernikus runs entirely on your computer, with ${model}. Pick a project folder to start.`),
         h("div", { class: "w-actions" }, h("button", { class: "btn primary", type: "button", onclick: () => H.pickProject() }, icon("folder-open"), "Open folder…")));
+      if (banner) w.append(banner);
     }
   }
   H.renderWelcome = renderWelcome;
+
+  /** The model is not on this computer yet: offer to download it (or show the download). */
+  function modelBanner() {
+    const e = S.engine;
+    if (!e || !S.online) return null;
+    const d = (H.downloadOf && H.downloadOf(e.model)) || (e.state === "downloading" ? e.download : null);
+    const name = H.modelLabel ? H.modelLabel(e.model) : H.shortModel(e.model);
+    if (d) {
+      return h("div", { class: "model-banner" }, h("div", { class: "mb-text" }, h("b", {}, `Downloading ${name}`),
+        h("div", { class: "bar" }, h("span", { style: { width: Math.max(2, d.pct || 0) + "%" } })),
+        h("span", {}, H.downloadLine(d))),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => H.cancelDownload(e.model) }, "Cancel"));
+    }
+    if (e.local !== false || e.state === "ready") return null;
+    const info = H.modelsData && H.modelsData() ? (H.modelsData().catalog || []).find((m) => m.id === e.model) : null;
+    return h("div", { class: "model-banner" }, h("div", { class: "mb-text" }, h("b", {}, `${name} is not downloaded yet`),
+      h("span", {}, info ? `It takes ${info.size_gb} GB and is downloaded once. Your first message also starts the download.` : "It is downloaded once, with your first message or now.")),
+      h("div", { class: "mb-actions" },
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => H.openModels() }, "Other models"),
+        h("button", { class: "btn sm primary", type: "button", onclick: () => H.downloadModel(e.model) }, icon("download"), "Download")));
+  }
 
   // ---------------------------------------------------------------- scrolling
   function scrollToBottom(force) {

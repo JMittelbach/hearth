@@ -88,10 +88,14 @@
     try {
       const s = await api("GET", "/api/status");
       const first = !S.engine;
+      const wasDownloading = S.engine && S.engine.state === "downloading";
       S.engine = s.engine; S.version = s.version; S.system = s.system; S.sandbox = s.sandbox;
       if (!S.online) { S.online = true; location.reload(); return; }
+      if (H.onDownloads) H.onDownloads(s.downloads);
+      if (s.engine.local === false && H.loadModels && !H.modelsData()) H.loadModels();
       H.renderModelChip();
-      if (first) H.renderWelcome();
+      if (H.refreshLoading) H.refreshLoading();
+      if (first || wasDownloading || s.engine.state === "downloading" || s.engine.local === false) H.renderWelcome();
     } catch {
       if (S.online) { S.online = false; H.renderModelChip(); H.renderWelcome(); }
     }
@@ -134,7 +138,7 @@
   H.on("workspace-touched", () => {
     clearTimeout(touched);
     touched = setTimeout(() => {
-      if (S.panel === "files" && sideVisible()) H.refreshFiles();
+      if (S.panel === "files" && sideVisible()) H.refreshFiles({ fresh: true });
       H.refreshGit();
     }, 600);
   });
@@ -226,6 +230,8 @@
     try {
       const [cfg, st, fs] = await Promise.all([api("GET", "/api/config"), api("GET", "/api/status"), api("GET", "/api/fs")]);
       S.config = cfg; S.engine = st.engine; S.version = st.version; S.system = st.system; S.sandbox = st.sandbox; S.home = fs.home;
+      if (H.onDownloads) H.onDownloads(st.downloads);
+      if (st.engine.local === false && H.loadModels) H.loadModels();
       H.applyTheme();
       await H.refreshProjects();
       await H.refreshSessions();

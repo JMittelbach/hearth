@@ -230,49 +230,12 @@
     toml: "toml", r: "r", R: "r", php: "php", cs: "cs", dart: "dart", zig: "zig", lua: "text", sql: "text", txt: "text" };
   const langOf = (p) => LANG[(p.split(".").pop() || "").toLowerCase()] || (/(^|\/)(Makefile|Dockerfile)$/.test(p) ? "makefile" : "text");
 
-  async function loadDir(rel) {
-    const d = await api("GET", "/api/files" + H.q({ root: S.tree.root, path: rel }));
-    S.tree.cache.set(rel, d.entries);
-    return d.entries;
-  }
-
-  H.refreshFiles = async function refreshFiles() {
-    if (!S.project) { renderFiles(); return; }
-    if (!S.tree || S.tree.root !== S.project) {
-      S.tree = { root: S.project, open: new Set(H.store.get("open:" + S.project) || []), cache: new Map(), sel: null };
-    }
-    const dirs = ["", ...S.tree.open];
-    try {
-      await Promise.all(dirs.map((d) => loadDir(d).catch(() => { S.tree.open.delete(d); })));
-      S.tree.error = null;
-    } catch (e) { S.tree.error = e.message; }
-    renderFiles();
-  };
-
-  function fileRow(e, rel, depth) {
-    const open = e.dir && S.tree.open.has(rel);
-    const row = h("div", { class: "tree-row" + (e.ignored ? " ignored" : "") + (S.tree.sel === rel ? " sel" : "") + (e.git ? " git-" + e.git : ""),
-      style: { paddingLeft: 8 + depth * 12 + "px" }, role: "treeitem", tabindex: "-1", title: rel,
-      onclick: async () => {
-        if (e.dir) {
-          if (open) S.tree.open.delete(rel);
-          else { S.tree.open.add(rel); if (!S.tree.cache.has(rel)) { try { await loadDir(rel); } catch (err) { toast(err.message, "error"); } } }
-          H.store.set("open:" + S.tree.root, [...S.tree.open]);
-          renderFiles();
-        } else {
-          S.tree.sel = rel;
-          renderFiles();
-          H.preview.openFile(S.tree.root, rel);
-        }
-      } },
-    h("span", { class: "tw-chev" + (open ? " open" : ""), html: e.dir ? icon("chevron-right") : "" }),
-    h("span", { class: "tw-icon", html: icon(e.dir ? (open ? "folder-open" : "folder") : "file") }),
-    h("span", { class: "tw-name" }, e.name),
-    h("button", { class: "row-act", type: "button", title: "Mention in chat", html: icon("at"),
-      onclick: (ev) => { ev.stopPropagation(); mention(rel, e.dir); } }),
-    e.git ? h("span", { class: "tw-git" }, e.git === "!" ? "!" : e.git) : null);
-    return row;
-  }
+  // ---------------------------------------------------------------- explorer
+  // Looks and works like VS Code's Explorer: compact folders ("doc / manuscript"), file
+  // icons, git colors with a letter on files and a dot on folders, indent guides, arrow
+  // keys, New File / New Folder, and a context menu.
+  const GIT_LABEL = { M: "Modified", A: "Added", U: "Untracked", D: "Deleted", R: "Renamed", C: "Copied", "!": "Conflict" };
+  const saveOpen = () => H.store.set("open:" + S.tree.root, [...S.tree.open]);
 
   function mention(rel, dir) {
     H.setView("chat");
@@ -280,33 +243,259 @@
   }
   H.mention = mention;
 
+  async function loadDir(rel, fresh) {
+    const d = await api("GET", "/api/files" + H.q({ root: S.tree.root, path: rel, fresh: fresh ? 1 : null }));
+    S.tree.cache.set(rel, d.entries);
+    if (d.truncated) S.tree.truncated.add(rel); else S.tree.truncated.delete(rel);
+    return d.entries;
+  }
+
+  H.refreshFiles = async function refreshFiles({ fresh = false } = {}) {
+    if (!S.project) { renderFiles(); return; }
+    if (!S.tree || S.tree.root !== S.project) {
+      S.tree = { root: S.project, open: new Set(H.store.get("open:" + S.project) || []), cache: new Map(),
+        truncated: new Set(), sel: null, rootOpen: true, creating: null, rows: [] };
+    }
+    try {
+      await loadDir("", fresh);
+      await Promise.all([...S.tree.open].map((d) => loadDir(d).catch(() => { S.tree.open.delete(d); })));
+      S.tree.error = null;
+    } catch (e) { S.tree.error = e.message; }
+    renderFiles();
+  };
+
+  const childRel = (rel, e) => (rel ? rel + "/" : "") + [e.name, ...(e.chain || [])].join("/");
+  const indent = (depth) => h("span", { class: "tw-indent" }, Array.from({ length: depth }, () => h("i")));
+
+  async function toggle(rel, want) {
+    const open = S.tree.open.has(rel);
+    if (want === undefined) want = !open;
+    if (want === open) return;
+    if (want) {
+      S.tree.open.add(rel);
+      if (!S.tree.cache.has(rel)) {
+        try { await loadDir(rel); } catch (err) { S.tree.open.delete(rel); toast(err.message, "error"); }
+      }
+    } else S.tree.open.delete(rel);
+    saveOpen();
+    renderFiles();
+  }
+
+  function select(rel) {
+    S.tree.sel = rel;
+    const body = $("#panel-files .tree");
+    if (!body) return;
+    body.querySelectorAll(".tree-row.sel").forEach((r) => r.classList.remove("sel"));
+    const row = [...body.querySelectorAll(".tree-row")].find((r) => r.dataset.rel === rel);
+    if (row) { row.classList.add("sel"); row.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function activate(item) {
+    select(item.rel);
+    if (item.e.dir) toggle(item.rel);
+    else H.preview.openFile(S.tree.root, item.rel);
+  }
+
+  function collapseAll() {
+    if (!S.tree) return;
+    S.tree.open.clear();
+    saveOpen();
+    renderFiles();
+  }
+
+  function copyText(text) {
+    navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Could not copy", "error"));
+  }
+
+  function fileRow(item) {
+    const { e, rel, depth } = item;
+    const open = e.dir && S.tree.open.has(rel);
+    const code = e.ignored ? null : e.git;
+    const cls = ["tree-row", e.dir ? "dir" : "file"];
+    if (open) cls.push("open");
+    if (e.ignored) cls.push("ignored");
+    if (code) cls.push("git-" + (code === "!" ? "X" : code));
+    if (S.tree.sel === rel) cls.push("sel");
+    const label = h("span", { class: "tw-name" });
+    [e.name, ...(e.chain || [])].forEach((n, i) => {
+      if (i) label.append(h("span", { class: "tw-sep" }, "/"));
+      label.append(n);
+    });
+    const what = code ? GIT_LABEL[code] + (e.dir ? " changes inside" : "") : e.ignored ? "Ignored by git" : "";
+    return h("div", { class: cls.join(" "), role: "treeitem", "aria-level": depth + 1, "aria-selected": String(S.tree.sel === rel),
+      "aria-expanded": e.dir ? String(open) : null, "data-rel": rel, title: rel + (what ? " · " + what : ""),
+      onclick: () => activate(item),
+      oncontextmenu: (ev) => { ev.preventDefault(); select(rel); contextMenu(ev, item); } },
+    indent(depth),
+    h("span", { class: "tw-chev", html: e.dir ? icon("chevron-right") : "" }),
+    e.dir ? null : h("span", { class: "tw-ficon", html: H.fileIcon(e.name) }),
+    label,
+    h("button", { class: "row-act", type: "button", title: "Mention in chat", tabindex: "-1", html: icon("at"),
+      onclick: (ev) => { ev.stopPropagation(); mention(rel, e.dir); } }),
+    code ? (e.dir ? h("span", { class: "tw-dot" }) : h("span", { class: "tw-git" }, code)) : null);
+  }
+
+  // ---- New File / New Folder: a name field in the tree, as in VS Code
+  async function startCreate(dir, parent) {
+    if (!S.project || !S.tree) return;
+    if (parent === undefined) {
+      const sel = S.tree.rows.find((x) => x.rel === S.tree.sel);
+      parent = sel ? (sel.e.dir ? sel.rel : sel.parent) : "";
+    }
+    S.tree.rootOpen = true;
+    S.tree.creating = { dir, parent: parent || "" };
+    if (parent && !S.tree.open.has(parent)) await toggle(parent, true);
+    else renderFiles();
+  }
+
+  function createRow(depth) {
+    const c = S.tree.creating;
+    const ficon = h("span", { class: "tw-ficon", html: c.dir ? "" : H.fileIcon("") });
+    const input = h("input", { class: "tw-input", spellcheck: "false", autocomplete: "off",
+      "aria-label": c.dir ? "Name of the new folder" : "Name of the new file",
+      placeholder: c.dir ? "folder name" : "file name" });
+    let done = false;
+    async function finish(ok) {
+      if (done) return;
+      done = true;
+      S.tree.creating = null;
+      const name = input.value.trim();
+      if (!ok || !name) { renderFiles(); return; }
+      try {
+        const r = await api("POST", "/api/files", { root: S.tree.root, path: (c.parent ? c.parent + "/" : "") + name, dir: c.dir });
+        const parts = r.path.split("/");
+        for (let k = 1; k < parts.length + (c.dir ? 1 : 0); k++) S.tree.open.add(parts.slice(0, k).join("/"));
+        saveOpen();
+        S.tree.sel = r.path;
+        await H.refreshFiles({ fresh: true });
+        if (!c.dir) H.preview.openFile(S.tree.root, r.path);
+        H.refreshGit();
+      } catch (err) { toast(err.message, "error"); renderFiles(); }
+    }
+    input.addEventListener("input", () => { if (!c.dir) ficon.innerHTML = H.fileIcon(input.value.trim()).html; });
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+      else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", () => finish(true));
+    return h("div", { class: "tree-row creating" + (c.dir ? " dir" : " file") }, indent(depth),
+      h("span", { class: "tw-chev", html: c.dir ? icon("chevron-right") : "" }), c.dir ? null : ficon, input);
+  }
+
+  // ---- menus
+  function contextMenu(ev, item) {
+    const { e, rel } = item;
+    const abs = S.tree.root.replace(/\/$/, "") + "/" + rel;
+    const at = { id: "", getBoundingClientRect: () => ({ left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY }) };
+    const sep = () => h("div", { class: "pop-sep" });
+    const items = e.dir ? [
+      H.popItem({ label: "New file…", icon: "file-plus", onclick: () => startCreate(false, rel) }),
+      H.popItem({ label: "New folder…", icon: "folder-plus", onclick: () => startCreate(true, rel) }), sep(),
+    ] : [
+      H.popItem({ label: "Open preview", icon: "eye", onclick: () => H.preview.openFile(S.tree.root, rel) }),
+      H.popItem({ label: "Open in VS Code", icon: "external", onclick: () => openIn(S.tree.root, rel, "vscode") }), sep(),
+    ];
+    items.push(
+      H.popItem({ label: "Mention in chat", icon: "at", onclick: () => mention(rel, e.dir) }),
+      H.popItem({ label: H.revealLabel, icon: "finder", onclick: () => openIn(S.tree.root, rel, "finder") }), sep(),
+      H.popItem({ label: "Copy path", icon: "copy", onclick: () => copyText(abs) }),
+      H.popItem({ label: "Copy relative path", icon: "copy", onclick: () => copyText(rel) }));
+    H.popover(at, items, { width: 232 });
+  }
+
+  function moreMenu(btn) {
+    const sep = () => h("div", { class: "pop-sep" });
+    H.popover(btn, [
+      H.popItem({ label: "New file…", icon: "file-plus", onclick: () => startCreate(false) }),
+      H.popItem({ label: "New folder…", icon: "folder-plus", onclick: () => startCreate(true) }), sep(),
+      H.popItem({ label: "Refresh", icon: "refresh", onclick: () => H.refreshFiles({ fresh: true }) }),
+      H.popItem({ label: "Collapse folders", icon: "collapse", onclick: collapseAll }),
+      H.popItem({ label: H.revealLabel, icon: "finder", onclick: () => S.project && openIn(S.project, "", "finder") }), sep(),
+      h("div", { class: "pop-label" }, "Projects"),
+      ...S.projects.map((x) => H.popItem({ label: x.name, sub: H.tildify(x.path), icon: "folder",
+        checked: x.path === S.project, onclick: () => H.setProject(x.path) })),
+      H.popItem({ label: "Open folder…", icon: "folder-open", onclick: () => H.pickProject() }),
+    ], { width: 290, align: "right" });
+  }
+
+  // ---- keys: ↑ ↓ move, → opens, ← closes or goes to the parent, Enter opens
+  function onTreeKey(ev) {
+    const items = S.tree.rows;
+    if (!items.length || ev.target.closest("input")) return;
+    let i = items.findIndex((x) => x.rel === S.tree.sel);
+    const cur = items[i];
+    switch (ev.key) {
+      case "ArrowDown": i = Math.min(items.length - 1, i + 1); break;
+      case "ArrowUp": i = i < 0 ? 0 : Math.max(0, i - 1); break;
+      case "Home": i = 0; break;
+      case "End": i = items.length - 1; break;
+      case "ArrowRight":
+        if (!cur || !cur.e.dir) return;
+        if (!S.tree.open.has(cur.rel)) { ev.preventDefault(); toggle(cur.rel, true); return; }
+        i = Math.min(items.length - 1, i + 1);
+        break;
+      case "ArrowLeft":
+        if (!cur) return;
+        if (cur.e.dir && S.tree.open.has(cur.rel)) { ev.preventDefault(); toggle(cur.rel, false); return; }
+        if (cur.parent) i = items.findIndex((x) => x.rel === cur.parent);
+        break;
+      case "Enter": case " ":
+        if (cur) { ev.preventDefault(); activate(cur); }
+        return;
+      default: return;
+    }
+    ev.preventDefault();
+    if (items[i]) select(items[i].rel);
+  }
+
   function renderFiles() {
     const panel = $("#panel-files");
+    const old = panel.querySelector(".tree");
+    const scroll = old ? old.scrollTop : 0;
+    const focused = old && old.contains(document.activeElement) && !document.activeElement.closest("input");
     panel.textContent = "";
-    panel.append(panelHead("Files",
-      iconBtn("refresh", "Refresh", () => H.refreshFiles()),
-      iconBtn("finder", H.revealLabel, () => S.project && openIn(S.project, "", "finder"))),
-    h("div", { class: "panel-proj" }, projectSwitcher()));
-    const body = h("div", { class: "panel-body tree", role: "tree" });
-    panel.append(body);
+    panel.append(panelHead("Explorer", iconBtn("more", "More actions…", (ev) => moreMenu(ev.currentTarget), { id: "files-more" })));
     if (!S.project) {
-      body.append(h("div", { class: "panel-empty" }, h("p", {}, "Open a project to see its files."),
-        h("button", { class: "btn primary sm", type: "button", onclick: () => H.pickProject() }, icon("folder-open"), "Open folder…")));
+      panel.append(h("div", { class: "panel-body" }, h("div", { class: "panel-empty" }, h("p", {}, "Open a project to see its files."),
+        h("button", { class: "btn primary sm", type: "button", onclick: () => H.pickProject() }, icon("folder-open"), "Open folder…"))));
       return;
     }
-    if (!S.tree || S.tree.root !== S.project) { H.refreshFiles(); body.append(h("div", { class: "panel-empty" }, h("span", { class: "spin" }))); return; }
+    if (!S.tree || S.tree.root !== S.project) { H.refreshFiles(); panel.append(h("div", { class: "panel-empty" }, h("span", { class: "spin" }))); return; }
+    const p = S.projects.find((x) => x.path === S.project);
+    const act = (name, title, fn) => iconBtn(name, title, (ev) => { ev.stopPropagation(); fn(); });
+    panel.append(h("div", { class: "tree-root" + (S.tree.rootOpen ? " open" : ""), title: H.tildify(S.project),
+      onclick: () => { S.tree.rootOpen = !S.tree.rootOpen; renderFiles(); } },
+    h("span", { class: "tw-chev", html: icon("chevron-right") }),
+    h("span", { class: "tr-name" }, p ? p.name : H.base(S.project)),
+    h("span", { class: "tr-acts" },
+      act("file-plus", "New file…", () => startCreate(false)),
+      act("folder-plus", "New folder…", () => startCreate(true)),
+      act("refresh", "Refresh explorer", () => H.refreshFiles({ fresh: true })),
+      act("collapse", "Collapse folders in explorer", collapseAll))));
+    const body = h("div", { class: "panel-body tree", role: "tree", "aria-label": "Files", tabindex: "0", onkeydown: onTreeKey });
+    panel.append(body);
+    S.tree.rows = [];
+    if (!S.tree.rootOpen) return;
     if (S.tree.error) { body.append(h("div", { class: "panel-empty" }, h("p", {}, S.tree.error))); return; }
     const walk = (rel, depth) => {
       const entries = S.tree.cache.get(rel);
       if (!entries) return;
+      if (S.tree.creating && S.tree.creating.parent === rel) body.append(createRow(depth));
       for (const e of entries) {
-        const child = rel ? rel + "/" + e.name : e.name;
-        body.append(fileRow(e, child, depth));
-        if (e.dir && S.tree.open.has(child)) walk(child, depth + 1);
+        const item = { e, rel: childRel(rel, e), depth, parent: rel };
+        S.tree.rows.push(item);
+        body.append(fileRow(item));
+        if (e.dir && S.tree.open.has(item.rel)) walk(item.rel, depth + 1);
       }
+      if (S.tree.truncated.has(rel)) body.append(h("div", { class: "tree-row more" }, indent(depth), h("span", { class: "tw-chev" }), h("span", { class: "tw-name" }, "More files are not shown")));
     };
     walk("", 0);
-    if (!(S.tree.cache.get("") || []).length) body.append(h("div", { class: "panel-empty" }, h("p", {}, "This folder is empty.")));
+    if (!(S.tree.cache.get("") || []).length && !S.tree.creating) body.append(h("div", { class: "panel-empty" }, h("p", {}, "This folder is empty.")));
+    body.scrollTop = scroll;
+    const input = body.querySelector(".tw-input");
+    if (input) { input.focus(); input.scrollIntoView({ block: "nearest" }); }
+    else if (focused) body.focus({ preventScroll: true });
   }
   H.renderFiles = renderFiles;
 
@@ -470,7 +659,7 @@
         onchange: (e) => { if (e.target.checked) g.unchecked.delete(f.path); else g.unchecked.add(f.path); renderGit(); } });
       body.append(h("div", { class: "change-row git-" + f.code + (S.gitSel === f.path ? " sel" : ""), role: "button", tabindex: "0", title: f.path,
         onclick: () => { S.gitSel = f.path; renderGit(); H.preview.openDiff(S.project, f.path); } },
-      cb, h("span", { class: "tw-icon", html: icon("file") }),
+      cb, h("span", { class: "tw-ficon", html: f.path.endsWith("/") ? icon("folder") : H.fileIcon(H.base(f.path)) }),
       h("span", { class: "cg-name" }, H.base(f.path.replace(/\/$/, ""))), h("span", { class: "cg-dir" }, H.dir(f.path.replace(/\/$/, ""))),
       h("span", { class: "grow" }),
       h("span", { class: "tw-git", title: { M: "Modified", U: "Untracked", A: "Added", D: "Deleted", R: "Renamed", C: "Copied", "!": "Conflict" }[f.code] || f.code }, f.code)));

@@ -109,39 +109,187 @@ def cmd_status(a, cfg):
     if not _running(cfg):
         print(f"Kopernikus is not running ({_url(cfg)}). Start it with: kop web")
         sys.exit(1)
+    from . import models
     s = _get(cfg, "/api/status")
     e = s["engine"]
-    state = {"idle": "not loaded", "loading": "loading …", "ready": "ready",
+    state = {"idle": "not loaded", "downloading": "downloading", "loading": "loading …", "ready": "ready",
              "error": "error"}.get(e["state"], e["state"])
+    if e["state"] == "idle" and e.get("local") is False:
+        state = "not downloaded yet"
     print(f"Kopernikus {s['version']} is running at {_url(cfg)}")
     mem = f", {e['memory_gb']} GB" if e.get("memory_gb") else ""
-    print(f"Model: {e['model']} ({state}{mem})")
+    print(f"Model: {e.get('label') or e['model']} ({state}{mem})")
+    for d in (s.get("downloads") or {}).values():
+        if d.get("state") == "downloading":
+            print(f"Downloading {models.label(d['repo'])}: {models.download_line(d)}")
     if e.get("error"):
         print(f"Error: {e['error']}")
 
 
-def cmd_models(a, cfg):
+# ---------------------------------------------------------------- models
+
+def _style(code: str, text: str) -> str:
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+        return text
+    return f"\x1b[{code}m{text}\x1b[0m"
+
+
+def _models_view(cfg) -> dict:
+    """What /api/models answers: from the running service, else worked out here."""
+    if _running(cfg):
+        try:
+            return _get(cfg, "/api/models", timeout=20)
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+    from . import models
     from .server import local_models
-    models = local_models()
-    if not models:
-        print("No MLX models found. Download one with: kop pull mlx-community/<model>")
-        return
-    for m in models:
-        mark = "*" if m["id"] == cfg["model"] else " "
-        bits = f"{m['bits']} bit" if m["bits"] else ""
-        print(f"{mark} {m['id']:<55} {m['size_gb']:>6} GB  {bits}")
+    installed = local_models(max_age=0)
+    mem = models.memory_gb()
+    return {"models": installed, "current": cfg["model"], "downloads": {},
+            "catalog": models.catalog_view({m["id"] for m in installed}, mem),
+            "recommended": models.recommended(mem), "memory_gb": mem, "free_gb": models.free_disk_gb()}
+
+
+def cmd_models(a, cfg):
+    from . import models
+    v = _models_view(cfg)
+    current, downloads = v.get("current") or cfg["model"], v.get("downloads") or {}
+    print(_style("1", "Models") + _style("2", f" · {v.get('memory_gb', 0):g} GB of memory, "
+                                              f"{v.get('free_gb', 0):g} GB free on disk"))
+    print()
+    fit_style = {"fits": "32", "tight": "33", "too_big": "31"}
+    catalog = v.get("catalog") or []
+    width = max(len(models.display_name(m)) for m in catalog) + 2
+    for m in catalog:
+        d = downloads.get(m["id"]) or {}
+        notes = []
+        if m["id"] == current:
+            notes.append("in use")
+        elif m.get("installed"):
+            notes.append("downloaded")
+        if d.get("state") == "downloading":
+            notes.append("downloading " + models.download_line(d))
+        elif m.get("partial"):
+            notes.append("partly downloaded")
+        if m["id"] == v.get("recommended"):
+            notes.append("recommended")
+        if m.get("new"):
+            notes.append("new")
+        mark = _style("35", "●") if m["id"] == current else _style("32", "✓") if m.get("installed") else " "
+        fit = models.fit_text(m)
+        print(f"  {mark} {models.display_name(m):<{width}}{m['size_gb']:>5.1f} GB   "
+              + _style(fit_style.get(m.get("fit"), "0"), f"{fit:<38}" if notes else fit)
+              + (_style("2", ", ".join(notes)) if notes else ""))
+    known = {m["id"] for m in catalog}
+    others = [m for m in v.get("models") or [] if m["id"] not in known]
+    if others:
+        print()
+        print("  Also on this computer")
+        for m in others:
+            mark = _style("35", "●") if m["id"] == current else _style("32", "✓")
+            print(f"  {mark} {models.label(m['id']):<{width}}{m.get('size_gb') or 0:>5.1f} GB   "
+                  + _style("2", m["id"] + ("  in use" if m["id"] == current else "")))
+    print()
+    print(_style("2", "Download one:  ") + "kop pull qwen4" + _style("2", "   (or any MLX model: kop pull mlx-community/<name>)"))
+    print(_style("2", "Switch to it:  ") + "kop pull qwen4 --use" + _style("2", ", or /model in the chat"))
+
+
+class _Progress:
+    """One line that follows a download: a pixel bar, the size, the speed and the time left."""
+
+    def __init__(self):
+        self.total = self.done = 0
+        self.samples = []
+        self.tty = sys.stdout.isatty()
+        self.shown = -1
+        self.t_line = 0.0
+
+    def update(self, msg: dict):
+        from . import models
+        if "total" in msg:
+            self.total = int(msg["total"])
+        if "done" in msg:
+            self.done = int(msg["done"])
+            now = time.time()
+            self.samples = [x for x in self.samples if x[0] >= now - 4] + [(now, self.done)]
+        if not self.total:
+            return
+        speed = 0.0
+        if len(self.samples) >= 2 and self.samples[-1][0] > self.samples[0][0]:
+            speed = (self.samples[-1][1] - self.samples[0][1]) / (self.samples[-1][0] - self.samples[0][0])
+        pct = 100 * self.done / self.total
+        eta = (self.total - self.done) / speed if speed > 0 else None
+        line = models.download_line({"total": self.total, "done": self.done, "pct": pct,
+                                     "speed": speed, "eta_s": eta})
+        if self.tty:
+            cells = 24
+            full = int(cells * self.done / self.total)
+            bar = _style("35", "█" * full) + _style("2", "░" * (cells - full))
+            sys.stdout.write(f"\r  {bar}  {line}\x1b[K")
+            sys.stdout.flush()
+        elif int(pct) // 10 != self.shown or time.time() - self.t_line > 30:
+            self.shown, self.t_line = int(pct) // 10, time.time()
+            print(f"  {line}", flush=True)
+
+    def end(self):
+        if self.tty and self.total:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+
+
+def _use(cfg, repo: str, name: str):
+    if _running(cfg):
+        from .tui_client import Api, ApiError
+        try:
+            Api(_base(cfg)).post("/api/models/load", {"model": repo}, timeout=10)
+            print(f"Kopernikus now uses {name}. It is loading.")
+            return
+        except ApiError as e:
+            sys.exit(f"Could not switch the model: {e}")
+    cfg["model"] = repo
+    config.save(cfg)
+    print(f"Kopernikus will use {name}.")
 
 
 def cmd_pull(a, cfg):
-    from huggingface_hub import snapshot_download
-    print(f"Downloading {a.model} …")
-    snapshot_download(a.model, allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt",
-                                               "*.model", "*.tiktoken"])
-    print("Done.")
+    from . import models
+    mem = models.memory_gb()
+    try:
+        repo = models.resolve(a.model, mem)
+    except ValueError as e:
+        sys.exit(str(e))
+    m = models.entry(repo)
+    name = models.display_name(m) if m else models.label(repo)
+    if models.local_path(repo):
+        print(f"{name} is already downloaded.")
+    else:
+        if m and models.fit(m["size_gb"], mem) == "too_big" and not a.yes:
+            warn = (f"{name} needs about {models.need_gb(m['size_gb'])} GB of memory; "
+                    f"this computer has {mem:g} GB, so it will be very slow or not run.")
+            if not sys.stdin.isatty():
+                sys.exit(warn + " Add --yes to download it anyway.")
+            if input(f"{warn}\nDownload it anyway? [y/N] ").strip().lower() not in ("y", "yes"):
+                sys.exit(1)
+        size = f", {m['size_gb']:.1f} GB" if m else ""
+        print(f"Downloading {name} ({repo}{size})")
+        bar = _Progress()
+        try:
+            models.download(repo, bar.update)
+        except KeyboardInterrupt:
+            bar.end()
+            sys.exit("Stopped. Run the same command again to continue where it stopped.")
+        except ValueError as e:
+            bar.end()
+            sys.exit(str(e))
+        except Exception as e:  # noqa: BLE001 - explained in plain words
+            bar.end()
+            sys.exit(models._friendly(e, repo))
+        bar.end()
+        print(f"{name} is downloaded.")
     if a.use:
-        cfg["model"] = a.model
-        config.save(cfg)
-        print(f"Default model: {a.model}")
+        _use(cfg, repo, name)
+    elif repo != cfg.get("model"):
+        print(f"Use it with: kop pull {a.model} --use, or /model in the chat.")
 
 
 def cmd_update(a, cfg):
@@ -211,10 +359,12 @@ def _parser():
     p.add_argument("--port", type=int)
     p.add_argument("-v", "--verbose", action="store_true")
     sub.add_parser("status", help="show whether Kopernikus runs and which model is loaded")
-    sub.add_parser("models", help="list local MLX models")
-    p = sub.add_parser("pull", help="download a model from Hugging Face")
-    p.add_argument("model", help="e.g. mlx-community/Qwen3.5-9B-4bit")
-    p.add_argument("--use", action="store_true", help="make it the default model")
+    sub.add_parser("models", help="list the models: what fits this computer and what is downloaded")
+    p = sub.add_parser("pull", help="download a model, e.g. kop pull qwen4")
+    p.add_argument("model", help="a short name (qwen4, 9b, coder) or a Hugging Face name such as "
+                                 "mlx-community/Qwen3.5-9B-4bit")
+    p.add_argument("--use", action="store_true", help="switch Kopernikus to it")
+    p.add_argument("-y", "--yes", action="store_true", help="download even if it is too big for this computer")
     sub.add_parser("update", help="update from GitHub and reinstall")
     return ap
 

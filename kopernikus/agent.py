@@ -846,6 +846,7 @@ class Hub:
                 res = self.engine.generate(
                     s.id, s.messages, TOOLS,
                     {"thinking": thinking, "think_budget": budget, "on_progress": on_progress,
+                     "effort": config.effort_of(s.settings),
                      "priority": prio, "shared_prefix": s.shared_prefix,
                      "compact_at": None if compacted else compact_at},
                     on_text, lambda: run.stop)
@@ -1072,7 +1073,7 @@ class Hub:
     def warm(self):
         """The user is about to chat: load the model and prepare the shared prompt."""
         sample = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": "Hi"}]
-        self.engine.warm(sample, TOOLS)
+        self.engine.warm(sample, TOOLS, effort=config.effort_of(self.cfg))
 
     def _after_turn(self, s: Session, tidy: bool = True):
         """Background work after a turn, one job after the other so they never make each
@@ -1160,7 +1161,7 @@ class Hub:
             plan = self._plan_compaction(s, list(msgs0), stop, BACKGROUND)
             if plan is None or stop():
                 return
-            staged = self.engine.prewarm(key, plan["messages"], TOOLS)
+            staged = self.engine.prewarm(key, plan["messages"], TOOLS, effort=config.effort_of(s.settings))
             if not staged:
                 return
             ch = self.channel(s.id)     # (takes self._lock, so not inside it)

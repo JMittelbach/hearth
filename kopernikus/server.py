@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, config, explorer, gitops, platform_util, sandbox
+from . import __version__, config, explorer, gitops, models, platform_util, sandbox
 from .agent import Busy, Hub, NotFound
 from .engine import Engine, model_capabilities
 from .streamparse import split_output
@@ -29,10 +29,14 @@ ROUTES = [
     ("GET", r"/api/models", "models"),
     ("POST", r"/api/models/load", "load_model"),
     ("POST", r"/api/models/unload", "unload_model"),
+    ("POST", r"/api/models/download", "download_model"),
+    ("POST", r"/api/models/cancel", "cancel_download"),
+    ("POST", r"/api/models/delete", "delete_model"),
     ("POST", r"/api/warm", "warm"),
     ("GET", r"/api/fs", "fs"),
     ("GET", r"/api/projects", "projects"),
     ("GET", r"/api/files", "files"),
+    ("POST", r"/api/files", "create_file"),
     ("GET", r"/api/file", "file"),
     ("POST", r"/api/open", "open_path"),
     ("GET", r"/api/git", "git_status"),
@@ -71,6 +75,14 @@ Rules: the first line is in the imperative mood ("Add", "Fix", "Update"), at mos
 _models_cache = {"at": 0.0, "models": []}
 
 
+def _home_path(p: Path) -> str:
+    """A path as the user would type it: ~/.cache/... instead of /Users/name/.cache/..."""
+    try:
+        return "~/" + str(Path(p).relative_to(Path.home()))
+    except ValueError:
+        return str(p)
+
+
 def _template_of(snapshot: Path) -> str:
     try:
         jinja = snapshot / "chat_template.jinja"
@@ -104,6 +116,8 @@ def _scan_models() -> list:
         rev = max(repo.revisions, key=lambda r: r.last_modified)
         files = {f.file_name for f in rev.files}
         if "config.json" not in files or not any(f.endswith(".safetensors") for f in files):
+            continue
+        if not models.complete(rev.snapshot_path):     # a download that is still running or stopped
             continue
         try:
             cfg = json.loads((rev.snapshot_path / "config.json").read_text())
@@ -261,7 +275,8 @@ class Handler(BaseHTTPRequestHandler):
     def h_status(self):
         # sandbox: the kind this system offers; the "sandbox" setting says whether it is used.
         self._json({"version": __version__, "engine": self.server.engine.status(),
-                    "system": platform_util.system_name(), "sandbox": sandbox.kind()})
+                    "system": platform_util.system_name(), "sandbox": sandbox.kind(),
+                    "downloads": self.server.downloads.status()})
 
     def h_get_config(self):
         self._json(config.public(self.server.cfg))
@@ -275,15 +290,49 @@ class Handler(BaseHTTPRequestHandler):
         self._json(config.public(cfg))
 
     def h_models(self):
-        self._json({"models": local_models(), "current": self.server.engine.status()["model"]})
+        """Downloaded models, the catalog with what fits this computer, and downloads."""
+        installed = local_models(max_age=0 if self.query.get("fresh") else 30.0)
+        mem = models.memory_gb()
+        self._json({"models": installed, "current": self.server.engine.status()["model"],
+                    "catalog": models.catalog_view({m["id"] for m in installed}, mem),
+                    "recommended": models.recommended(mem), "downloads": self.server.downloads.status(),
+                    "memory_gb": mem, "free_gb": models.free_disk_gb(), "cache": _home_path(models.hub_cache())})
 
     def h_load_model(self):
+        """Switch models. One that is not downloaded yet is downloaded first, then used."""
         model = config.validate("model", self._body().get("model"))
+        if models.local_path(model) is None and models.REPO_RE.match(model):
+            job = self.server.downloads.start(model, use=True)
+            self._json({"ok": True, "downloading": True, "download": job})
+            return
         self.server.cfg["model"] = model
         config.save(self.server.cfg)
         self.server.engine.load_async(model)
         self.hub.warm()
         self._json({"ok": True})
+
+    def h_download_model(self):
+        b = self._body()
+        model = models.resolve(str(b.get("model") or ""))
+        if models.local_path(model) is not None:
+            raise ValueError(f"{models.label(model)} is already downloaded")
+        self._json({"ok": True, "download": self.server.downloads.start(model, use=bool(b.get("use")))})
+
+    def h_cancel_download(self):
+        model = str(self._body().get("model") or "")
+        if not self.server.downloads.cancel(model):
+            raise ValueError("No download of this model is running")
+        self._json({"ok": True})
+
+    def h_delete_model(self):
+        model = str(self._body().get("model") or "")
+        eng = self.server.engine
+        if model in (eng.model_id, self.server.cfg.get("model")):
+            raise ValueError("This model is in use. Switch to another model first.")
+        self.server.downloads.cancel(model)
+        freed = models.delete(model)
+        _models_cache["at"] = 0.0
+        self._json({"ok": True, "freed_gb": freed})
 
     def h_warm(self):
         """The user is about to type: get the model ready."""
@@ -320,7 +369,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_files(self):
         root = self._project(self.query.get("root"))
-        self._json(explorer.list_dir(root, self.query.get("path") or ""))
+        self._json(explorer.list_dir(root, self.query.get("path") or "", fresh=bool(self.query.get("fresh"))))
+
+    def h_create_file(self):
+        b = self._body()
+        root = self._project(b.get("root"))
+        self._json(explorer.create(root, str(b.get("path") or ""), bool(b.get("dir"))), 201)
 
     def h_file(self):
         root = self._project(self.query.get("root"))
@@ -523,9 +577,24 @@ class Server(ThreadingHTTPServer):
         self.cfg = cfg
         self.token = config.token()
         self.engine = Engine(cfg)
+        self.downloads = models.Downloads()
+        self.downloads.on_finish = self._download_finished
+        self.engine.downloads = self.downloads
         self.hub = Hub(self.engine, cfg)
         super().__init__((cfg["host"], cfg["port"]), Handler)
         self.hub.start_scheduler()
+
+    def _download_finished(self, job):
+        _models_cache["at"] = 0.0
+        if job["state"] == "done" and job.get("use"):
+            self.cfg["model"] = job["repo"]
+            config.save(self.cfg)
+            self.engine.load_async(job["repo"])
+            self.hub.warm()
+
+    def server_close(self):
+        self.downloads.stop_all()
+        super().server_close()
 
 
 def serve(cfg: dict):

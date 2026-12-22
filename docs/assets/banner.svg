@@ -21,7 +21,7 @@
 <text x="610" y="112" class="label" text-anchor="middle">Kopernikus agent</text>
 <text x="860" y="112" class="label" text-anchor="middle">MLX model</text>
 <text x="325" y="152" class="small" text-anchor="middle">chat · queue · paste images</text>
-<text x="860" y="152" class="small" text-anchor="middle">Qwen3.5 · 4 bit · on the GPU</text>
+<text x="860" y="152" class="small" text-anchor="middle">Qwen3.5 · Qwen4 · on the GPU</text>
 <text x="610" y="178" class="tag" text-anchor="middle">read · edit · run · commit</text>
 <text x="976" y="204" class="small" text-anchor="end">no cloud · no Ollama · nothing leaves your computer</text>
 </svg>

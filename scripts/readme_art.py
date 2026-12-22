@@ -64,6 +64,8 @@ ICONS = {  # 4 px pixel icons for the workflow cards
     "shield": ["XXXXXXXX", "XXXXXXXX", "XXXXXX.X", "X.XXX.XX", "XX.X.XXX", "XXX.XXXX", ".XXXXXX.", "..XXXX.."],
     "funnel": ["XXXXXXX", ".XXXXX.", "..XXX..", "...X...", ".......", "..XXX..", "..XXX.."],
     "commit": ["...X...", "...X...", "..XXX..", ".XX.XX.", "..XXX..", "...X...", "...X..."],
+    "chip": [".X.X.X.", "XXXXXXX", ".X...X.", "XX.X.XX", ".X...X.", "XXXXXXX", ".X.X.X."],
+    "down": ["..XXX..", "..XXX..", "..XXX..", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."],
 }
 
 
@@ -157,7 +159,7 @@ def make_banner():
     for x, w, label, *_ in boxes:
         p.append(f'<text x="{x + w // 2}" y="{mid + 6}" class="label" text-anchor="middle">{label}</text>')
     p.append('<text x="325" y="152" class="small" text-anchor="middle">chat · queue · paste images</text>')
-    p.append('<text x="860" y="152" class="small" text-anchor="middle">Qwen3.5 · 4 bit · on the GPU</text>')
+    p.append('<text x="860" y="152" class="small" text-anchor="middle">Qwen3.5 · Qwen4 · on the GPU</text>')
     p.append('<text x="610" y="178" class="tag" text-anchor="middle">read · edit · run · commit</text>')
     p.append('<text x="976" y="204" class="small" text-anchor="end">no cloud · no Ollama · nothing leaves your computer</text>')
     return svg(1000, 220, "How Kopernikus runs on your computer",
@@ -175,7 +177,7 @@ def make_workflow():
     accents = [V, V_LIGHT, V_DEEP]
     cards = [
         ("chat", "Ask", "VS CODE · WEB · CLI", "I", ["Type a task, paste a screenshot", "Queue follow-ups anytime"]),
-        ("think", "Think", "MLX · QWEN3.5", "II", ["Plans the next step", "Effort from off to high"]),
+        ("think", "Think", "MLX · QWEN", "II", ["Plans the next step", "Effort from off to high"]),
         ("shell", "Act", "FILES · SHELL · GIT", "III", ["Reads, searches, edits", "Runs commands in a sandbox"]),
     ]
     wide = [
@@ -322,10 +324,90 @@ def make_previews():
                style, "\n".join(p))
 
 
+# ---------------------------------------------------------------- models
+def make_models():
+    """The model catalog as pixel cards, and the same in the terminal."""
+    style = (".heading{font-size:24px;font-weight:700}.body{font-size:16px;fill:#b9c1cf}"
+             ".name{font-size:17px;font-weight:700}.meta{font-size:14px;fill:#b9c1cf}"
+             ".tag{font-size:12px;font-weight:700;letter-spacing:.04em}"
+             ".mono{font-family:Menlo,Consolas,monospace;font-size:13.5px;fill:#d7dbe3}"
+             ".dim{fill:#8a91a0}.prompt{fill:#cdb0ff}.ok{fill:#73c991}.note{font-size:14px;fill:#b9c1cf}")
+    cards = [  # name, meta, state
+        ("Qwen3.5 9B", "4-bit · 6.0 GB · 16 GB memory", "in use"),
+        ("Qwen4 35B-A3B", "3-bit · 25.2 GB · 48 GB memory", "download"),
+        ("Qwen3.5 35B-A3B", "4-bit · 20.4 GB · 36 GB memory", ""),
+        ("Qwen3 Coder 30B-A3B", "4-bit · 17.2 GB · 32 GB memory", ""),
+        ("Qwen3.5 4B", "4-bit · 3.1 GB · 8 GB memory", ""),
+        ("Qwen3.5 2B", "4-bit · 1.8 GB · 8 GB memory", ""),
+    ]
+    W, H = 1000, 440
+    p = [f'<path fill="{BG}" d="{stepped(0, 0, W, H, 6)}"/>', '<g shape-rendering="crispEdges">']
+    text = []
+    cw, ch = 296, 84
+    for n, (name, meta, state) in enumerate(cards):
+        x, y = 24 + (n % 2) * (cw + 12), 100 + (n // 2) * (ch + 12)
+        edge = V if state == "in use" else V_LIGHT if state == "download" else CARD_EDGE
+        p.append(f'<path fill="{CARD}" stroke="{edge}" stroke-width="2" d="{stepped(x, y, cw, ch, 4)}"/>')
+        p.append(icon("chip", x + 16, y + 16, V if state else GRAY_L, px=3))
+        text.append(f'<text x="{x + 50}" y="{y + 30}" class="name">{name}</text>')
+        text.append(f'<text x="{x + 50}" y="{y + 52}" class="meta">{meta}</text>')
+        if state == "in use":
+            p.append(f'<path fill="{V_FILL}" d="{stepped(x + cw - 76, y + 12, 62, 20, 2)}"/>')
+            text.append(f'<text x="{x + cw - 45}" y="{y + 26}" class="tag" text-anchor="middle" style="fill:{V_LIGHT}">IN USE</text>')
+            text.append(f'<text x="{x + 50}" y="{y + 72}" class="meta" style="fill:{GREEN}">fits this computer · the default</text>')
+        elif state == "download":
+            p.append(f'<path fill="{V_FILL}" d="{stepped(x + cw - 60, y + 12, 46, 20, 2)}"/>')
+            text.append(f'<text x="{x + cw - 37}" y="{y + 26}" class="tag" text-anchor="middle" style="fill:{V_LIGHT}">NEW</text>')
+            for k in range(20):   # a pixel progress bar, 60 % done
+                p.append(f'<rect x="{x + 50 + k * 9}" y="{y + 64}" width="7" height="8" fill="{V if k < 12 else SKEL}"/>')
+            text.append(f'<text x="{x + 234}" y="{y + 73}" class="meta" style="fill:{V_LIGHT}">60 %</text>')
+        else:
+            p.append(icon("down", x + cw - 34, y + 14, GRAY, px=2))
+            text.append(f'<text x="{x + 50}" y="{y + 72}" class="meta dim">download</text>')
+    # the terminal
+    tx, ty, tw, th = 648, 100, 328, 276
+    p.append(f'<path fill="{TILE}" stroke="{CARD_EDGE}" stroke-width="2" d="{stepped(tx, ty, tw, th, 4)}"/>')
+    p.append(f'<rect x="{tx + 2}" y="{ty + 2}" width="{tw - 4}" height="26" fill="{BOX}"/>')
+    for k, c in enumerate(("#f48771", "#e5ba7d", "#73c991")):
+        p.append(f'<rect x="{tx + 14 + k * 14}" y="{ty + 11}" width="8" height="8" fill="{c}"/>')
+    lines = [
+        ('<tspan class="prompt">$</tspan> kop pull qwen4', 0),
+        ('Downloading Qwen4 35B-A3B 3-bit', 0),
+        ('', 1),   # bar
+        ('<tspan class="dim">60 % · 15 GB of 25 GB · 6 min left</tspan>', 0),
+        ('', 0),
+        ('<tspan class="prompt">$</tspan> kop models', 0),
+        ('<tspan class="prompt">●</tspan> Qwen3.5 9B        6.0 GB', 0),
+        ('  Qwen4 35B-A3B    25.2 GB <tspan class="ok">new</tspan>', 0),
+        ('  Qwen3.5 35B-A3B  20.4 GB', 0),
+    ]
+    for k, (line, bar) in enumerate(lines):
+        yy = ty + 54 + k * 24
+        if bar:
+            for j in range(24):
+                p.append(f'<rect x="{tx + 16 + j * 12}" y="{yy - 11}" width="10" height="10" fill="{V if j < 14 else SKEL}"/>')
+        elif line:
+            text.append(f'<text x="{tx + 16}" y="{yy}" class="mono" xml:space="preserve">{line}</text>')
+    p.append(astronomer(920, 384, 3))
+    p.append("</g>")
+    text.insert(0, '<text x="28" y="44" class="heading">Pick a model, Kopernikus downloads it</text>')
+    text.insert(1, '<text x="28" y="74" class="body">Qwen3.5 and Qwen4 from Hugging Face. '
+                   'Kopernikus checks what fits the memory of your computer.</text>')
+    text.append(f'<text x="24" y="{H - 18}" class="note">In the app: model menu → Get more models · '
+                'in the terminal: /model or kop pull</text>')
+    return svg(W, H, "Models in Kopernikus",
+               "Six model cards: Qwen3.5 9B, 4 bit, 6 GB, needs 16 GB of memory, in use and the default; "
+               "Qwen4 35B-A3B, 3 bit, 25.2 GB, needs 48 GB of memory, new and downloading at 60 percent; "
+               "Qwen3.5 35B-A3B, 20.4 GB, 36 GB of memory; Qwen3 Coder 30B-A3B, 17.2 GB, 32 GB of memory; "
+               "Qwen3.5 4B and 2B for 8 GB of memory. Next to them a terminal runs kop pull qwen4 with a "
+               "pixel progress bar and kop models lists the models. In the app the model menu has Get more "
+               "models; in the terminal there are /model and kop pull.", style, "\n".join(p + text))
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     files = {"kopernikus-icon.svg": make_icon(), "banner.svg": make_banner(),
-             "workflow.svg": make_workflow(), "previews.svg": make_previews()}
+             "workflow.svg": make_workflow(), "previews.svg": make_previews(), "models.svg": make_models()}
     for name, text in files.items():
         (OUT / name).write_text(text)
         print(OUT / name)

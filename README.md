@@ -24,12 +24,13 @@ and diff.
 
 ## Install
 
-| | macOS | Linux |
-|---|---|---|
-| Machine | Apple silicon, 16 GB of memory or more | x86_64 or arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later); an NVIDIA GPU makes it fast, the CPU works but is slow |
-| Software | Git, Python 3.11 or newer | Git, Python 3.11 or newer, optionally bubblewrap for the sandbox |
+One command, on a Mac with Apple silicon or on Linux:
 
-VS Code is optional on both.
+```bash
+curl -fsSL https://raw.githubusercontent.com/JMittelbach/kopernikus/main/install.sh | bash
+```
+
+Or from a clone, if you want the source next to your other projects:
 
 ```bash
 git clone https://github.com/JMittelbach/kopernikus.git
@@ -37,30 +38,35 @@ cd kopernikus
 ./install.sh
 ```
 
-The installer puts everything in `~/.kopernikus`: a Python environment, the `kopernikus`
-and `kop` commands, a background service that serves the web app at
-<http://127.0.0.1:7878> and starts when you log in (launchd on macOS, systemd on Linux),
-and the VS Code extension. If the default model (Qwen3.5-9B, 4 bit, about 6 GB) is not
-on your computer yet, it offers to download it. On Linux it picks the MLX build for
-your GPU (CUDA 12 or 13) or the CPU, and without a GPU it suggests the smaller
-Qwen3.5-4B.
+That is all. The installer sets up the `kop` command, the web app at
+<http://127.0.0.1:7878> (a background service that starts when you log in) and the VS
+Code extension, and offers to download the model that suits your computer. If you say
+no, your first message downloads it.
+
+| | macOS | Linux |
+|---|---|---|
+| Machine | Apple silicon, 16 GB of memory or more | x86_64 or arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later); an NVIDIA GPU makes it fast, the CPU works but is slow |
+| Software | Git, Python 3.11 or newer | Git, Python 3.11 or newer, optionally bubblewrap for the sandbox |
+
+VS Code is optional on both.
 
 <details>
-<summary>One-line install, updates and removal</summary>
+<summary>What the installer does, updates and removal</summary>
 
-To install without cloning first (the source goes to `~/.kopernikus/src`):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/JMittelbach/kopernikus/main/install.sh | bash
-```
+Everything goes to `~/.kopernikus`: a Python environment, the `kopernikus` and `kop`
+commands, the service (launchd on macOS, systemd on Linux) and the VS Code extension.
+The one-line install keeps its source in `~/.kopernikus/src`. On Linux the installer
+picks the MLX build for your GPU (CUDA 12 or 13) or the CPU, and without a GPU it
+suggests the smaller Qwen3.5-4B. To choose the build yourself, run
+`KOPERNIKUS_MLX=cpu ./install.sh` (or `cuda12`, `cuda13`).
 
 `kop update` pulls the latest version from GitHub and runs the installer again.
-Your chats and settings stay. To choose the MLX build on Linux yourself, run
-`KOPERNIKUS_MLX=cpu ./install.sh` (or `cuda12`, `cuda13`).
+Your chats and settings stay.
 
 `./uninstall.sh` removes the service, the commands and the extension. Chats and
 settings in `~/.kopernikus` stay unless you add `--purge`. Models stay in the Hugging
-Face cache (`~/.cache/huggingface`).
+Face cache (`~/.cache/huggingface`); delete them in the app's model list first if you
+want the space back.
 
 </details>
 
@@ -73,7 +79,9 @@ folder. Select code and press `⌘⌥L` (`Ctrl+Alt+L` on Linux) to add it to the
 names in the steps open the file at that line.
 
 **In the browser**, run `kop open`. The bar on the left switches between chats, files,
-source control and agents. In Safari, *File → Add to Dock* turns Kopernikus into an
+source control and agents. The file explorer works like VS Code's: compact folders,
+file icons, and VS Code's git colors (a letter on changed files, a dot on folders with
+changes, gray for ignored ones), with New File, New Folder and a right-click menu. In Safari, *File → Add to Dock* turns Kopernikus into an
 app of its own; in Chrome, *Install page as app* does the same.
 
 **In the terminal**, run `kop` in your project folder, or `kop "fix the failing test"`
@@ -126,9 +134,9 @@ is a setting: larger windows need more memory and get slower when full.
 
 ### Reasoning effort
 
-Models that can think, such as Qwen3.5, get an effort setting in the model menu: off,
-low, medium or high. Kopernikus detects whether a model can think and shows the setting
-only then. The thinking stays folded into one line you can open.
+Models that can think, such as Qwen3.5 and Qwen4, get an effort setting in the model
+menu: off, low, medium or high. Kopernikus detects whether a model can think and shows
+the setting only then; for Qwen4 it uses the model's own effort levels. The thinking stays folded into one line you can open.
 
 ### Agents
 
@@ -146,24 +154,45 @@ want, let the model write the commit message from the diff, and commit. Pull, pu
 branches are there too. New chats get a short title from the model, so the chat list
 reads like a history of your work.
 
-## Models and speed
+## Models
 
-Kopernikus runs MLX models from Hugging Face. The default,
-`mlx-community/Qwen3.5-9B-4bit`, takes about 6 GB of memory plus its cache and can
-look at images. On an M5 Pro it reads about 800 tokens/s and writes 35 to 55 tokens/s;
-the first word of an answer arrives after about 0.2 s in a new chat and 0.1 s in a
-follow-up.
+![Pixel art: model cards for Qwen3.5 9B (in use, the default), Qwen4 35B-A3B (new, downloading at 60 percent), Qwen3.5 35B-A3B, Qwen3 Coder 30B-A3B, Qwen3.5 4B and 2B, each with its download size and the memory it needs; next to them a terminal runs kop pull qwen4 with a pixel progress bar](docs/assets/models.svg)
+
+Open the model menu in the composer and choose **Get more models**: Kopernikus lists
+the models that work well with it, shows which ones fit your computer, and downloads
+the one you pick with a progress bar. You can stop a download and continue it later,
+keep working while it runs, and delete models you no longer need. In the terminal,
+`/model` lists and downloads them too, and so does `kop pull`:
 
 ```bash
-kop pull mlx-community/<model> --use   # download a model and make it the default
-kop models                             # list downloaded models
+kop pull qwen4         # download Qwen4 35B-A3B, the version that fits this computer
+kop pull qwen4 --use   # ... and switch to it
+kop models             # what fits this computer and what is downloaded
 ```
 
-The model loads while you type your first message and unloads after 20 minutes
-without use (configurable), so the idle service needs little memory. The system prompt is
-processed once and shared by all chats, and each chat keeps a snapshot of the model's
-cache, so a follow-up never re-reads the whole chat. [bench/RESULTS.md](bench/RESULTS.md)
-compares this with Ollama.
+| Model | `kop pull` | Download | Memory |
+|---|---|---|---|
+| Qwen3.5 2B | `2b` | 1.8 GB | 8 GB |
+| Qwen3.5 4B | `4b` | 3.1 GB | 8 GB |
+| **Qwen3.5 9B**, the default | `9b` | 6.0 GB | 16 GB |
+| Qwen3 Coder 30B-A3B | `coder` | 17.2 GB | 32 GB |
+| Qwen3.5 35B-A3B | `qwen3.5-35b` | 20.4 GB | 36 GB |
+| Qwen4 35B-A3B, 3 bit (new) | `qwen4-3bit` | 25.2 GB | 48 GB |
+| Qwen4 35B-A3B, 4 bit (new) | `qwen4-4bit` | 32.2 GB | 64 GB |
+
+*Memory* is what a computer should have for the model to run well. Any other MLX model
+on Hugging Face works by its name, such as `kop pull mlx-community/<model>`; Qwen models
+use the tools most reliably.
+
+### Speed
+
+On an M5 Pro, Qwen3.5 9B reads about 800 tokens/s and writes 35 to 55 tokens/s; the
+first word of an answer arrives after about 0.2 s in a new chat and 0.1 s in a
+follow-up. The model loads while you type your first message and unloads after 20
+minutes without use (configurable), so the idle service needs little memory. The system
+prompt is processed once and shared by all chats, and each chat keeps a snapshot of the
+model's cache, so a follow-up never re-reads the whole chat.
+[bench/RESULTS.md](bench/RESULTS.md) compares this with Ollama.
 
 ## Commands
 
@@ -173,8 +202,8 @@ compares this with Ollama.
 | `kop exec "…"` | One request without the chat UI (`--mode read\|auto\|full`, `--yes` to allow what needs approval) |
 | `kop open` | Open the web app; starts the service if needed |
 | `kop status` | Show whether Kopernikus runs and which model is loaded |
-| `kop models` | List downloaded models |
-| `kop pull <model>` | Download a model; `--use` makes it the default |
+| `kop models` | List the models: what fits this computer and what is downloaded |
+| `kop pull <model>` | Download a model by short name (`qwen4`, `9b`) or Hugging Face name; `--use` switches to it |
 | `kop update` | Update from GitHub and reinstall |
 | `kop serve` | Run the service in the foreground |
 

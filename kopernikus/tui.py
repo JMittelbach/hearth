@@ -31,7 +31,7 @@ from prompt_toolkit.output.color_depth import ColorDepth
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 
-from . import __version__, config
+from . import __version__, config, models
 from .platform_util import open_url
 from .tui_client import Api, ApiError, EventStream
 from .tui_render import (EFFORT_INFO, EFFORTS, MODES, SPINNER, Look, Renderer, activity_label,
@@ -58,6 +58,9 @@ ALIASES = {"/exit": "/quit", "/q": "/quit", "/clear": "/new", "/?": "/help"}
 ARGS = {
     "/mode": [("read", MODES["ask"][0]), ("auto", MODES["edits"][0]), ("full", MODES["all"][0])],
     "/effort": [(e, EFFORT_INFO[e][1]) for e in EFFORTS],
+    "/model": [("qwen4", "Qwen4 35B-A3B, the newest (downloads it)"), ("9b", "Qwen3.5 9B, the default"),
+               ("qwen3.5-35b", "Qwen3.5 35B-A3B"), ("coder", "Qwen3 Coder 30B-A3B"), ("4b", "Qwen3.5 4B"),
+               ("2b", "Qwen3.5 2B")],
 }
 KEYS = [
     ("enter", "send · queues while Kopernikus works"),
@@ -282,6 +285,9 @@ class TUI:
         self.run_t0 = None
         self.job = None              # (label, t0) for slow commands like /commit
         self.loading = False         # a model is loading after /model
+        self.dl_repo = None          # a model /model is downloading
+        self.downloads = (status or {}).get("downloads") or {}
+        self._status_at, self._status_busy, self._was_waiting = 0.0, False, False
         self.commit_msg = None       # editing a commit message in the input
         self.branch = git_branch(workspace)
         self.conn = "connected"
@@ -399,19 +405,51 @@ class TUI:
     def _show_activity(self):
         return self.chat.busy or self.job is not None or self.loading
 
+    def _download_text(self):
+        """Downloading Qwen3.5 9B · 45 % · 2.7 GB of 6.0 GB · 12 MB/s · 2 min left"""
+        e = self.engine
+        if e.get("state") == "downloading":
+            name = e.get("label") or model_label(e.get("model") or "")
+            return f"Downloading {name} · {models.download_line(e.get('download')) or 'starting…'}"
+        d = self.downloads.get(self.dl_repo) if self.dl_repo else None
+        if d and d.get("state") == "downloading":
+            return f"Downloading {self._name(self.dl_repo)} · {models.download_line(d)}"
+        return None
+
+    @staticmethod
+    def _name(repo):
+        m = models.entry(repo)
+        return models.display_name(m) if m else model_label(repo)
+
+    async def _refresh_status(self):
+        """Follow the engine while a message waits for the model (it may be downloading)."""
+        self._status_busy = True
+        try:
+            st = await self.call("GET", "/api/status", timeout=5)
+            self.engine = st.get("engine") or self.engine
+            self.downloads = st.get("downloads") or {}
+        except ApiError:
+            pass
+        finally:
+            self._status_busy = False
+
     def _activity(self):
         p = self.r.p
         now = time.monotonic()
         frame = SPINNER[int(now * 7) % len(SPINNER)]
         if self.chat.busy:
             label = activity_label(self.chat.run, self.chat.items, self.ws)
+            if (self.chat.run or {}).get("phase") == "loading":
+                label = self._download_text() or label
             t0 = self.run_t0 or now
             tail = f" ({elapsed(now - t0)} · esc to interrupt)"
         elif self.job:
             label, t0 = self.job
             tail = f" ({elapsed(now - t0)})"
         else:
-            label, tail = "Loading model…", ""
+            label = self._download_text()
+            tail = " (esc to stop the download)" if label and self.dl_repo else ""
+            label = label or "Loading model…"
         if self.conn == "reconnecting":
             label, tail = "Reconnecting to Kopernikus…", ""
         frags = [("class:spinner", frame + " ")]
@@ -506,7 +544,9 @@ class TUI:
         w = self._width()
         e = self.engine
         sep = ("class:toolbar.sep", " · ")
-        parts = [model_label(e.get("model") or self.cfg.get("model", ""))]
+        parts = [e.get("label") or model_label(e.get("model") or self.cfg.get("model", ""))]
+        if e.get("state") == "downloading" and (e.get("download") or {}).get("total"):
+            parts[0] += f" · {int(e['download'].get('pct') or 0)} %"
         if self.effort != "off" and e.get("thinking") is not False:
             parts[0] += f" · {self.effort} effort"
         parts.append(mode_label(self.mode))
@@ -600,6 +640,9 @@ class TUI:
                 self.buffer.reset()
             elif self.chat.busy:
                 self._interrupt()
+            elif self.dl_repo:
+                self._task(self.call("POST", "/api/models/cancel", {"model": self.dl_repo}))
+                self.set_flash("Stopping the download…", "warn", 1.5)
 
         @kb.add("c-c")
         def _(e):
@@ -935,55 +978,126 @@ class TUI:
 
     async def c_model(self, arg):
         data = await self.call("GET", "/api/models", timeout=30)
-        models = data.get("models") or []
+        local = data.get("models") or []
+        downloads = data.get("downloads") or {}
         current = data.get("current") or self.engine.get("model")
-        if not models:
-            self.note("No local models found. Download one with: kop pull mlx-community/<model>", "warn")
-            return
+        installed = {m["id"] for m in local}
         if arg:
-            hit = [m for m in models if arg.lower() in m["id"].lower()]
+            hit = [m for m in local if arg.lower() in m["id"].lower()]
             if len(hit) == 1:
-                await self._load_model(hit[0])
+                await self._use_model(hit[0]["id"])
                 return
+            try:
+                repo = models.resolve(arg, data.get("memory_gb"))
+            except ValueError as e:
+                self.note(str(e), "warn")
+                return
+            if repo in installed:
+                await self._use_model(repo)
+                return
+            self._confirm_download(repo, data)
+            return
+        rows = [m["id"] for m in local] + [m["id"] for m in data.get("catalog") or [] if m["id"] not in installed]
+        cat = {m["id"]: m for m in data.get("catalog") or []}
         opts = []
-        for m in models:
-            bits = [f"{m.get('size_gb', '?')} GB"]
-            if m.get("bits"):
-                bits.append(f"{m['bits']}-bit")
-            if m.get("thinking"):
-                bits.append("thinks")
-            if m.get("vision"):
-                bits.append("images")
-            opts.append((model_label(m["id"]), " · ".join(bits), m["id"] == current))
-        sel = next((i for i, m in enumerate(models) if m["id"] == current), 0)
+        for repo in rows:
+            m = cat.get(repo)
+            if repo in installed:
+                info = next(x for x in local if x["id"] == repo)
+                bits = [f"{info.get('size_gb', '?')} GB"]
+                if info.get("bits"):
+                    bits.append(f"{info['bits']}-bit")
+                if info.get("thinking"):
+                    bits.append("thinks")
+                if info.get("vision"):
+                    bits.append("images")
+                opts.append((self._name(repo), " · ".join(bits), repo == current))
+                continue
+            d = downloads.get(repo) or {}
+            if d.get("state") == "downloading":
+                detail = "downloading · " + models.download_line(d)
+            else:
+                detail = ("continue the download" if m.get("partial") else "download") + f" {m['size_gb']:.1f} GB"
+                if m.get("fit") != "fits" and models.fit_text(m):
+                    detail += " · " + models.fit_text(m)
+                if m.get("new"):
+                    detail += " · new"
+            opts.append((self._name(repo), detail, False))
+        sel = rows.index(current) if current in rows else 0
 
         async def pick(value, c):
-            if value is not None and models[value]["id"] != current:
-                await self._load_model(models[value])
+            if value is None or rows[value] == current:
+                return
+            await self._use_model(rows[value])
 
         self.panel = Choice("pick", opts, pick, title="Choose a model", selected=sel,
-                            hint="↑↓ choose · enter load · esc cancel")
+                            hint="↑↓ choose · enter use (downloads it first if needed) · esc cancel")
         self.app.invalidate()
 
-    async def _load_model(self, m):
-        await self.call("POST", "/api/models/load", {"model": m["id"]})
-        self.engine = dict(self.engine, model=m["id"], state="loading",
-                           thinking=m.get("thinking"), vision=m.get("vision"))
+    def _confirm_download(self, repo, data):
+        m = models.entry(repo)
+        size = f"{m['size_gb']:.1f} GB" if m else "its size is shown once it starts"
+        detail = f"{size}, then Kopernikus switches to it"
+        if m and models.fit(m["size_gb"], data.get("memory_gb") or 0) not in ("fits", "unknown"):
+            detail += f" · needs about {models.need_gb(m['size_gb'])} GB of memory"
+
+        async def pick(value, c):
+            if value == 0:
+                await self._use_model(repo)
+
+        self.panel = Choice("pick", [("Download", detail, False), ("Cancel", "", False)], pick,
+                            title=f"{self._name(repo)} is not downloaded yet",
+                            hint="enter choose · esc cancel")
+        self.app.invalidate()
+
+    async def _use_model(self, repo):
+        """Switch models; one that is not downloaded is downloaded first (esc stops it)."""
+        r = await self.call("POST", "/api/models/load", {"model": repo})
+        name = self._name(repo)
+        if r.get("downloading"):
+            self.dl_repo = repo
+            self.downloads = dict(self.downloads, **{repo: r.get("download") or {}})
+            self.note(f"Downloading {name}. Kopernikus switches to it when it is done; "
+                      "you can keep working meanwhile.", "info")
+        else:
+            self.engine = dict(self.engine, model=repo, label=name, state="loading")
         self.loading = True
         self.app.invalidate()
+        ok = False
         try:
-            for _ in range(1200):
+            loads = 0
+            while loads < 1200:
                 await asyncio.sleep(0.5)
-                st = await self.call("GET", "/api/status")
-                self.engine = st.get("engine") or self.engine
-                if self.engine.get("state") in ("ready", "error"):
+                try:
+                    st = await self.call("GET", "/api/status", timeout=10)
+                except ApiError:
+                    continue
+                self.downloads = st.get("downloads") or {}
+                if self.dl_repo:
+                    d = self.downloads.get(repo) or {}
+                    if d.get("state") == "downloading":
+                        continue
+                    if d.get("state") != "done":
+                        if d.get("state") == "cancelled":
+                            self.note(f"Stopped downloading {name}. /model {repo} continues where it stopped.", "warn")
+                        else:
+                            self.note(f"Could not download {name}: {d.get('error') or 'the download stopped'}", "error")
+                        return
+                    self.dl_repo = None
+                loads += 1
+                e = st.get("engine") or {}
+                if e.get("model") == repo or loads > 20:
+                    self.engine = e
+                if e.get("model") == repo and e.get("state") in ("ready", "error"):
+                    ok = e.get("state") == "ready"
                     break
         finally:
             self.loading = False
-        if self.engine.get("state") == "error":
-            self.note(f"Could not load {model_label(m['id'])}: {self.engine.get('error')}", "error")
-        else:
-            self.note(f"{model_label(m['id'])} is ready", "ok")
+            self.dl_repo = None
+        if ok:
+            self.note(f"{name} is ready", "ok")
+        elif self.engine.get("state") == "error":
+            self.note(f"Could not load {name}: {self.engine.get('error')}", "error")
 
     async def c_effort(self, arg):
         if arg:
@@ -1139,6 +1253,13 @@ class TUI:
 
     async def _ticker(self):
         while True:
+            waiting = self.chat.busy and (self.chat.run or {}).get("phase") == "loading"
+            # While a message waits for the model, and once more when it got it.
+            if (waiting or self._was_waiting) and not self._status_busy and \
+                    (time.monotonic() - self._status_at > 0.8 or not waiting):
+                self._status_at = time.monotonic()
+                self._was_waiting = waiting
+                self.app.create_background_task(self._refresh_status())
             live = self._show_activity() or self.printer.partial() is not None or time.monotonic() < self.flash[2] + 0.2
             self.app.invalidate()
             await asyncio.sleep(0.1 if live else 0.5)
@@ -1195,6 +1316,11 @@ def run(cfg: dict, prompt: str | None = None, workspace: str | None = None) -> i
                               tui.mode, ws, tui.branch))
     if engine.get("state") == "error" and engine.get("error"):
         sys.stdout.write(r.note(f"The model could not be loaded: {engine['error']}", "error"))
+    elif engine.get("local") is False and engine.get("state") == "idle":
+        m = models.entry(engine.get("model") or "")
+        size = f" ({m['size_gb']:.1f} GB)" if m else ""
+        sys.stdout.write(r.note(f"{TUI._name(engine.get('model') or '')} is not downloaded yet{size}. "
+                                "Your first message downloads it; /model shows other models.", "info"))
     sys.stdout.flush()
     try:
         asyncio.run(tui.run())

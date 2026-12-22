@@ -27,9 +27,14 @@
   --green: #22863a;
   --red: #c4322b;
   --amber: #a26a00;
-  --git-m: #9a6700;
-  --git-u: #22863a;
-  --git-d: #c4322b;
+  --git-m: #895503;
+  --git-a: #587c0c;
+  --git-u: #007100;
+  --git-r: #007100;
+  --git-d: #ad0707;
+  --git-c: #ad0707;
+  --git-i: #8e8e90;
+  --guide: #c9c9c9;
   --diff-add: rgba(34, 134, 58, .11);
   --diff-del: rgba(196, 50, 43, .09);
   --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 8px 28px rgba(0, 0, 0, .12);
@@ -57,9 +62,14 @@
   --green: #73c991;
   --red: #f48771;
   --amber: #e5ba7d;
-  --git-m: #e5ba7d;
+  --git-m: #e2c08d;
+  --git-a: #81b88b;
   --git-u: #73c991;
-  --git-d: #f48771;
+  --git-r: #73c991;
+  --git-d: #c74e39;
+  --git-c: #e4676b;
+  --git-i: #8c8c8c;
+  --guide: #4a4b4d;
   --diff-add: rgba(115, 201, 145, .12);
   --diff-del: rgba(244, 135, 113, .12);
   --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 36px rgba(0, 0, 0, .5);
@@ -208,23 +218,52 @@ code { font-family: var(--mono); }
 .sdot.ok { background: var(--green); } .sdot.err { background: var(--red); } .sdot.warn, .sdot.needs { background: var(--amber); }
 .sdot.live { background: var(--accent); animation: pulse 1.4s infinite; }
 
-/* file tree */
-.tree-row { display: flex; align-items: center; gap: 3px; height: 24px; padding-right: 6px; border-radius: 4px; font-size: 13px; cursor: pointer; color: var(--text-2); }
+/* explorer: like VS Code's, with its git colors (a letter on files, a dot on folders) */
+.tree-root { display: flex; align-items: center; height: 22px; padding: 0 6px 0 4px; flex: none; cursor: pointer; user-select: none;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text); }
+.tree-root .tw-chev svg { transition: transform .1s; }
+.tree-root.open .tw-chev svg { transform: rotate(90deg); }
+.tr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 1px; }
+.tr-acts { display: flex; opacity: 0; transition: opacity .1s; }
+#panel-files:hover .tr-acts, .tr-acts:focus-within { opacity: 1; }
+.tr-acts .icon-btn.sm { width: 22px; height: 22px; border-radius: 4px; }
+.tr-acts svg { width: 15px; height: 15px; }
+.tree { padding: 0 0 14px; outline: none; }
+.tree-row { position: relative; display: flex; align-items: center; height: 22px; padding: 0 6px 0 8px; font-size: 13px;
+  cursor: pointer; color: var(--text-2); user-select: none; }
 .tree-row:hover { background: var(--hover); }
 .tree-row:hover .row-act { opacity: 1; }
-.tree-row.sel { background: var(--accent-soft); color: var(--text); }
-.tw-chev { width: 16px; display: grid; place-items: center; color: var(--muted); flex: none; }
-.tw-chev svg { width: 14px; height: 14px; transition: transform .1s; }
-.tw-chev.open svg { transform: rotate(90deg); }
-.tw-icon { display: grid; color: var(--muted); flex: none; }
-.tw-icon svg { width: 15px; height: 15px; }
-.tw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 3px; }
-.tw-git { font: 600 11px var(--mono); width: 14px; text-align: center; flex: none; }
-.tree-row.ignored { opacity: .45; }
-.git-M .tw-name, .git-M .tw-git, .git-R .tw-name, .git-R .tw-git { color: var(--git-m); }
-.git-U .tw-name, .git-U .tw-git, .git-A .tw-name, .git-A .tw-git, .git-C .tw-git { color: var(--git-u); }
-.git-D .tw-name, .git-D .tw-git, .git-\! .tw-name, .git-\! .tw-git { color: var(--git-d); }
-.git-D .tw-name, .git-D .cg-name { text-decoration: line-through; }
+.tree-row.sel { background: var(--active); }
+.tree:focus .tree-row.sel, .tree:focus-within .tree-row.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tw-indent { display: flex; align-self: stretch; flex: none; }
+.tw-indent i { width: 8px; flex: none; border-right: 1px solid transparent; }
+.tree:hover .tw-indent i, .tree:focus-within .tw-indent i { border-right-color: var(--guide); }
+.tw-chev { width: 16px; height: 22px; display: grid; place-items: center; color: var(--text-2); flex: none; }
+.tw-chev svg { width: 14px; height: 14px; stroke-width: 1.6; transition: transform .1s; }
+.tree-row.open .tw-chev svg { transform: rotate(90deg); }
+.tw-ficon { width: 16px; height: 22px; display: grid; place-items: center; flex: none; margin-right: 6px; }
+.tw-ficon svg.fi { width: 16px; height: 16px; }
+.tree-row.dir .tw-name { padding-left: 2px; }
+.tw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-sep { padding: 0 4px; opacity: .75; }
+.tree-row .row-act { width: 20px; height: 20px; }
+.tw-git { flex: none; min-width: 14px; margin: 0 2px 0 4px; text-align: center; font-size: 12px; font-weight: 600; }
+.tw-dot { flex: none; width: 14px; height: 22px; margin: 0 2px 0 4px; display: grid; place-items: center; }
+.tw-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tree-row.git-M { --deco: var(--git-m); }
+.tree-row.git-A, .tree-row.git-C { --deco: var(--git-a); }
+.tree-row.git-U { --deco: var(--git-u); }
+.tree-row.git-R { --deco: var(--git-r); }
+.tree-row.git-D { --deco: var(--git-d); }
+.tree-row.git-X { --deco: var(--git-c); }
+.tree-row[class*="git-"] .tw-name, .tree-row[class*="git-"] .tw-git, .tree-row[class*="git-"] .tw-dot { color: var(--deco); }
+.tree-row.git-D .tw-name { text-decoration: line-through; }
+.tree-row.ignored .tw-name { color: var(--git-i); }
+.tree-row.ignored .tw-ficon { opacity: .6; }
+.tree-row.creating, .tree-row.creating:hover { cursor: default; background: none; }
+.tw-input { flex: 1; min-width: 0; height: 20px; margin-right: 2px; padding: 0 5px; font: 13px var(--font); color: var(--text);
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 3px; outline: none; }
+.tree-row.more, .tree-row.more:hover { cursor: default; background: none; color: var(--faint); font-style: italic; }
 
 /* source control */
 .git-branch { display: flex; align-items: center; gap: 2px; padding: 0 2px 8px; }
@@ -245,9 +284,16 @@ code { font-family: var(--mono); }
 .change-row input { margin: 0; }
 .cg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
 .cg-dir { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.change-row.git-M .cg-name, .change-row.git-R .cg-name { color: var(--git-m); }
-.change-row.git-U .cg-name, .change-row.git-A .cg-name { color: var(--git-u); }
-.change-row.git-D .cg-name { color: var(--git-d); }
+.change-row.git-M { --deco: var(--git-m); }
+.change-row.git-A, .change-row.git-C { --deco: var(--git-a); }
+.change-row.git-U { --deco: var(--git-u); }
+.change-row.git-R { --deco: var(--git-r); }
+.change-row.git-D { --deco: var(--git-d); }
+.change-row.git-\! { --deco: var(--git-c); }
+.change-row .cg-name, .change-row .tw-git { color: var(--deco, inherit); }
+.change-row.git-D .cg-name { text-decoration: line-through; }
+.change-row .tw-ficon { margin-right: 0; color: var(--muted); }
+.change-row .tw-ficon svg.i { width: 15px; height: 15px; }
 .commit-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; font-size: 12.5px; border-radius: 4px; }
 .commit-row:hover { background: var(--hover); }
 .cm-hash { font: 11.5px var(--mono); color: var(--accent); flex: none; }
@@ -851,3 +897,46 @@ body.vscode .ws-btn { cursor: default; }
 .hist-list .chat-row { min-height: 34px; }
 #view-history { display: none; flex-direction: column; min-height: 0; height: 100%; }
 #view-history.active { display: flex; }
+
+/* ------------------------------------------------------------------ models */
+.modal.models-modal { width: min(720px, 100%); }
+.models { padding: 2px 12px 10px; }
+.mrow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 10px; border-radius: 10px; }
+.mrow + .mrow { box-shadow: 0 -1px 0 var(--border); }
+.mrow.current { background: var(--accent-soft); box-shadow: none; }
+.mrow.current + .mrow { box-shadow: none; }
+.mrow.dim .mrow-main { opacity: .72; }
+.mrow-icon { color: var(--accent); flex: none; display: grid; margin-top: 1px; }
+.mrow-main { flex: 1; min-width: 0; }
+.mrow-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mrow-title b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.mrow-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mrow-text { font-size: 12.5px; color: var(--text-2); margin-top: 2px; line-height: 1.45; }
+.mrow-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.mc { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11.5px; color: var(--muted); background: var(--hover); white-space: nowrap; }
+.mc svg { width: 11px; height: 11px; }
+.mc.ok, .mc.rec { color: var(--green); background: color-mix(in srgb, var(--green) 13%, transparent); }
+.mc.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 15%, transparent); }
+.mc.bad { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.mc.new { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.mc.rec { font-weight: 600; }
+.mrow-side { flex: none; display: flex; align-items: center; min-height: 28px; }
+.mrow-actions { display: flex; align-items: center; gap: 4px; }
+.in-use { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--accent); font-weight: 550; padding: 0 4px; }
+.in-use svg { width: 14px; height: 14px; }
+.mrow-progress { margin-top: 9px; }
+.bar { height: 6px; background: var(--hover); overflow: hidden; }
+.bar span { display: block; height: 100%; transition: width .45s ease-out;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 8px); }
+.mrow-dl { font-size: 11.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.models-sec { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 18px 10px 6px; }
+.models-custom { display: flex; gap: 8px; padding: 0 10px; }
+.models-custom .input { flex: 1; }
+.models-note { font-size: 12px; color: var(--muted); padding: 7px 10px 2px; margin: 0; line-height: 1.5; }
+.models-where { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models-where code { font: 11.5px var(--mono); }
+.model-banner { display: flex; align-items: center; gap: 14px; margin: 20px auto 0; width: min(540px, 100%); padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; }
+.mb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.mb-text b { color: var(--text); font-size: 13px; font-weight: 600; }
+.mb-actions { display: flex; gap: 6px; flex: none; }

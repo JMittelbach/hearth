@@ -20,7 +20,7 @@
 <rect x="368" y="104" width="40" height="4" fill="#cdb0ff"/>
 <rect x="392" y="126" width="4" height="4" fill="#cdb0ff"/><rect x="392" y="130" width="4" height="4" fill="#cdb0ff"/><rect x="388" y="134" width="12" height="4" fill="#cdb0ff"/><rect x="380" y="138" width="28" height="4" fill="#cdb0ff"/><rect x="388" y="142" width="12" height="4" fill="#cdb0ff"/><rect x="392" y="146" width="4" height="4" fill="#cdb0ff"/><rect x="392" y="150" width="4" height="4" fill="#cdb0ff"/>
 <text x="428" y="151" class="title">Think</text>
-<text x="380" y="185" class="tool">MLX · QWEN3.5</text>
+<text x="380" y="185" class="tool">MLX · QWEN</text>
 <text x="616" y="185" class="number" text-anchor="end">II</text>
 <text x="380" y="222" class="body">Plans the next step</text>
 <text x="380" y="250" class="body">Effort from off to high</text>

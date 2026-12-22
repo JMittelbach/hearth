@@ -1,5 +1,6 @@
 """The service's front door, the tools' path rules, the OS sandbox and its escalation."""
 import http.client
+import json
 import os
 import stat
 import tempfile
@@ -32,6 +33,7 @@ class ServerAccessTest(unittest.TestCase):
                 self.cfg = cfg
                 self.token = config.token()
                 self.engine = engine
+                self.downloads = server.models.Downloads()
                 self.hub = agent_mod.Hub(engine, cfg, AgentStore(base / "agents.json"))
                 server.ThreadingHTTPServer.__init__(self, ("127.0.0.1", 0), server.Handler)
 
@@ -71,6 +73,32 @@ class ServerAccessTest(unittest.TestCase):
         self.assertEqual(pre.status, 204)
         self.assertIn("X-Kopernikus-Token", pre.getheader("Access-Control-Allow-Headers"))
         self.assertIn("X-Filename", pre.getheader("Access-Control-Allow-Headers"))
+
+    def post(self, path, body):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("POST", path, body=json.dumps(body), headers={
+            "Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json",
+            "Origin": f"http://127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        data = json.loads(r.read() or b"{}")
+        c.close()
+        return r.status, data
+
+    def test_new_files_only_inside_known_projects(self):
+        with tempfile.TemporaryDirectory() as d:
+            proj, other = Path(d, "proj"), Path(d, "other")
+            proj.mkdir()
+            other.mkdir()
+            status, data = self.post("/api/files", {"root": str(other), "path": "x.txt"})
+            self.assertEqual(status, 400)
+            self.assertIn("Unknown project", data["error"])
+            self.srv.hub.create(str(proj.resolve()))
+            status, data = self.post("/api/files", {"root": str(proj), "path": "../other/x.txt"})
+            self.assertEqual(status, 400)
+            self.assertFalse(Path(other, "x.txt").exists())
+            status, data = self.post("/api/files", {"root": str(proj), "path": "src/x.txt"})
+            self.assertEqual(status, 201, data)
+            self.assertTrue(Path(proj, "src", "x.txt").is_file())
 
     def test_foreign_pages_and_hosts_are_refused(self):
         self.assertEqual(self.req("GET", "/api/sessions", {"Origin": "https://evil.example"}).status, 403)
@@ -192,7 +220,7 @@ class DeletedChatTest(HubCase):
                        max_context=8192, tidy_delay=0)
         gate, entered = threading.Event(), threading.Event()
 
-        def prewarm(key, messages, tools, thinking=False):
+        def prewarm(key, messages, tools, thinking=False, effort=None):
             entered.set()
             gate.wait(5)
             return True

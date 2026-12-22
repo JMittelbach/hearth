@@ -360,14 +360,26 @@ else
 fi
 
 # ---------------------------------------------------------------- model
-if ! "$VENV/bin/kopernikus" models 2>/dev/null | grep -q '^\*'; then
-  MODEL="$(KOPERNIKUS_HOME="$KOPERNIKUS_HOME" "$VENV/bin/python" -c 'from kopernikus import config; print(config.load()["model"])')"
-  line1="The default model $MODEL (about 6 GB) is not downloaded yet."
-  line2="Download it now?"
+# The model in the settings; for the default on a small computer, the one that suits it.
+read -r MODEL SIZE HAVE SWITCH <<< "$(KOPERNIKUS_HOME="$KOPERNIKUS_HOME" "$VENV/bin/python" -c '
+from kopernikus import config, models
+cfg = config.load()
+m = cfg["model"]
+if m == config.DEFAULTS["model"]:
+    m = models.recommended(models.memory_gb())
+e = models.entry(m)
+print(m, round(e["size_gb"]) if e else 0, int(models.local_path(m) is not None), int(m != cfg["model"]))
+' 2>/dev/null || true)"
+if [ -n "$MODEL" ] && [ "$HAVE" != 1 ]; then
   USE=""
+  [ "$SWITCH" = 1 ] && USE="--use"
+  about=""
+  [ "${SIZE:-0}" != 0 ] && about=" (about $SIZE GB)"
+  line1="The model $MODEL$about is not downloaded yet."
+  line2="Download it now?"
   # Without a GPU, offer a smaller model than the 9B default (unless you picked another one).
   if [ "$MLX" = cpu ] && [ "$MODEL" = "$("$VENV/bin/python" -c 'from kopernikus import config; print(config.DEFAULTS["model"])')" ]; then
-    line1="On the CPU the default model $MODEL (about 6 GB) answers slowly."
+    line1="On the CPU the default model $MODEL$about answers slowly."
     line2="Download the smaller $SMALL_MODEL (about 3 GB) and make it the default?"
     MODEL="$SMALL_MODEL"
     USE="--use"
@@ -381,7 +393,7 @@ if ! "$VENV/bin/kopernikus" models 2>/dev/null | grep -q '^\*'; then
   fi
   case "$answer" in
     [Yy]*) "$VENV/bin/kopernikus" pull "$MODEL" ${USE:+"$USE"} || note "Download failed; try again with: kop pull $MODEL${USE:+ $USE}" ;;
-    *) note "No model yet. Download one with: kop pull $MODEL${USE:+ $USE}" ;;
+    *) note "No model yet. Your first message downloads it, or run: kop pull $MODEL${USE:+ $USE}" ;;
   esac
 fi
 
@@ -411,6 +423,7 @@ cat <<EOF
     Terminal:   kop            (chat about the current folder)
     Open:       $OPEN
     VS Code:    the Kopernikus icon in the activity bar
+    Models:     kop models     (or the model menu in the app: Get more models)
     Status:     kop status
     Update:     kop update
     Remove:     $REPO/uninstall.sh

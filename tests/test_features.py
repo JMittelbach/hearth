@@ -75,11 +75,11 @@ class FakeEngine:
     def others_waiting(self):
         return self.busy_flag
 
-    def prewarm(self, key, messages, tools, thinking=False):
+    def prewarm(self, key, messages, tools, thinking=False, effort=None):
         self.prewarmed = (key, [dict(m) for m in messages])
         return not self.busy_flag
 
-    def warm(self, messages=None, tools=None):
+    def warm(self, messages=None, tools=None, effort=None):
         self.warmed = messages
 
     def describe_images(self, paths, text="", should_stop=None, priority=0):
@@ -656,6 +656,47 @@ class ExplorerTest(unittest.TestCase):
                 explorer.list_dir(root, "../")
             with self.assertRaises(ValueError):
                 explorer.read_file(root, "../../etc/passwd")
+
+    def repo(self, d):
+        root = str(Path(d).resolve())
+        git(root, "init", "-q")
+        git(root, "config", "user.name", "T")
+        git(root, "config", "user.email", "t@example.com")
+        return root
+
+    def test_compact_folders_and_folder_colors_like_vs_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self.repo(d)
+            Path(root, "doc", "manuscript").mkdir(parents=True)
+            Path(root, "doc", "manuscript", "main.tex").write_text("x\n")
+            Path(root, "mixed").mkdir()
+            Path(root, "mixed", "a.py").write_text("a\n")
+            Path(root, "mixed", "b.py").write_text("b\n")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "init")
+            Path(root, "doc", "manuscript", "figure.pdf").write_text("%PDF\n")   # untracked only
+            Path(root, "mixed", "a.py").write_text("a2\n")                      # modified ...
+            Path(root, "mixed", "c.py").write_text("c\n")                       # ... and untracked
+            explorer.forget(root)
+            listing = {e["name"]: e for e in explorer.list_dir(root)["entries"]}
+            self.assertEqual(listing["doc"]["chain"], ["manuscript"])        # shown as doc / manuscript
+            self.assertEqual(listing["doc"]["git"], "U")
+            self.assertEqual(listing["mixed"]["git"], "M")                   # the more important change wins
+            self.assertNotIn("chain", listing["mixed"])
+            inner = {e["name"]: e["git"] for e in explorer.list_dir(root, "doc/manuscript")["entries"]}
+            self.assertEqual(inner, {"figure.pdf": "U", "main.tex": None})
+
+    def test_new_files_and_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self.repo(d)
+            self.assertEqual(explorer.create(root, "notes/todo.md", False), {"path": "notes/todo.md", "dir": False})
+            self.assertTrue(Path(root, "notes", "todo.md").is_file())
+            self.assertEqual(explorer.create(root, "data/raw", True), {"path": "data/raw", "dir": True})
+            self.assertTrue(Path(root, "data", "raw").is_dir())
+            for bad in ("", "a/../../b", "../x", ".git/hooks/x", "notes/todo.md", "a/ b", "x\x01"):
+                with self.assertRaises(ValueError, msg=bad):
+                    explorer.create(root, bad, False)
+            self.assertFalse(Path(d).parent.joinpath("x").exists())
 
 
 if __name__ == "__main__":

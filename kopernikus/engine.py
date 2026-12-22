@@ -24,11 +24,14 @@ already running. Housekeeping jobs give way as soon as anything else is queued.
 import copy
 import gc
 import itertools
+import json
 import logging
 import queue
+import re
 import threading
 import time
 from collections import OrderedDict
+from pathlib import Path
 
 log = logging.getLogger("kopernikus.engine")
 
@@ -49,6 +52,14 @@ BACKGROUND = 2  # priority of housekeeping jobs
 
 class Cancelled(Exception):
     pass
+
+
+class NotDownloaded(RuntimeError):
+    """The model is not on this computer, and only a message from the user may download it."""
+
+    def __init__(self, model_id: str):
+        super().__init__(f"{model_id} is not downloaded yet")
+        self.model_id = model_id
 
 
 class ContextFull(Exception):
@@ -72,12 +83,47 @@ class _Job:
         self.result = self.exc = None
 
 
+class VlmText:
+    """A model from mlx-vlm behind mlx-lm's model interface, for text generation. Used for
+    the newest architectures, which only mlx-vlm runs so far (Qwen4). Positions are passed
+    explicitly, so the image state mlx-vlm keeps inside the model never leaks into a chat."""
+
+    def __init__(self, vlm):
+        self.vlm = vlm
+        self.language_model = vlm.language_model
+        self.config = getattr(vlm, "config", None)
+        self._fa = getattr(getattr(self.language_model, "model", None), "fa_idx", None)
+
+    def __call__(self, inputs, cache=None, **kwargs):
+        import mlx.core as mx
+        offset = 0
+        if cache:
+            c = cache[self._fa] if self._fa is not None else next(
+                (x for x in cache if hasattr(x, "offset")), None)
+            offset = int(getattr(c, "offset", 0) or 0)
+        pos = mx.broadcast_to(mx.arange(offset, offset + inputs.shape[-1])[None], inputs.shape)
+        out = self.language_model(inputs, cache=cache, position_ids=pos)
+        return getattr(out, "logits", out)
+
+    def make_cache(self):
+        return self.language_model.make_cache()
+
+    @property
+    def layers(self):
+        return self.language_model.layers
+
+
 class Engine:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.model = self.tok = self.template = None
         self.model_id = None
-        self.state = "idle"          # idle | loading | ready | error
+        self.model_path = None        # local folder of the loaded model
+        self.backend = None           # "lm" (mlx-lm) or "vlm" (mlx-vlm, see VlmText)
+        self.efforts = None           # reasoning levels the chat template itself knows
+        self.downloads = None         # models.Downloads, set by the server
+        self._local = {}              # model id -> (checked at, downloaded?)
+        self.state = "idle"          # idle | downloading | loading | ready | error
         self.error = None
         self.busy = False
         self.current = None           # session whose job is running
@@ -89,6 +135,7 @@ class Engine:
         self._think_end = None        # token id of </think>
         self._vision = None           # (vision-language model, processor), sharing our weights
         self._im_start = None         # token id of <|im_start|>
+        self._system_tok = None       # token id of "system" (follows <|im_start|>)
         self._enc = None              # (text, tokens, cuts) of the last prompt
         self._enc_checks = 0
         self._im_start_ok = True
@@ -104,10 +151,26 @@ class Engine:
         if self.state == "ready":
             import mlx.core as mx
             mem = round(mx.get_active_memory() / 1e9, 1)
-        return {"state": self.state, "model": self.model_id or self.cfg["model"],
-                "error": self.error, "busy": self.busy, "memory_gb": mem,
-                "cached_sessions": len(self._caches), "shared_prefix": bool(self._base),
-                "thinking": self.can_think, "vision": self.has_vision}
+        model = self.model_id or self.cfg["model"]
+        from . import models
+        out = {"state": self.state, "model": model, "label": models.label(model),
+               "error": self.error, "busy": self.busy, "memory_gb": mem,
+               "cached_sessions": len(self._caches), "shared_prefix": bool(self._base),
+               "thinking": self.can_think, "vision": self.has_vision,
+               "local": self.state == "ready" or self.is_local(model)}
+        if self.state == "downloading" and self.downloads is not None:
+            out["download"] = self.downloads.get(model)
+        return out
+
+    def is_local(self, model_id: str) -> bool:
+        """The model is downloaded completely (checked at most every few seconds)."""
+        hit = self._local.get(model_id)
+        if hit and time.time() - hit[0] < 3:
+            return hit[1]
+        from . import models
+        ok = models.local_path(model_id) is not None
+        self._local[model_id] = (time.time(), ok)
+        return ok
 
     def load(self, model_id: str | None = None):
         return self._call(self._load, model_id or self.cfg["model"])
@@ -125,18 +188,19 @@ class Engine:
                 self._live = None
         return self._call(run)
 
-    def warm(self, messages=None, tools=None):
+    def warm(self, messages=None, tools=None, effort=None):
         """Load the model in the background and, given a sample chat (system prompt and
         one user message), process the shared prefix. Returns at once."""
-        self._submit(self._warm, messages, tools)
+        self._submit(self._warm, messages, tools, effort)
 
-    def prewarm(self, key, messages, tools, thinking=False) -> bool:
+    def prewarm(self, key, messages, tools, thinking=False, effort=None) -> bool:
         """Process the prompt of `messages` (no generation) and keep the cache under
         `key`. A key "<session>~tidy" is picked up by that session's next request.
         Runs only when nothing else is waiting and gives way as soon as something is.
         Returns True when the cache is ready."""
         try:
-            return self._call(self._prewarm, key, messages, tools, thinking, priority=BACKGROUND)
+            return self._call(self._prewarm, key, messages, tools, thinking, effort,
+                              priority=BACKGROUND)
         except Cancelled:
             return False
 
@@ -161,8 +225,9 @@ class Engine:
 
     def generate(self, session_id, messages, tools, opts, on_text, should_stop) -> dict:
         """Run one model step. `on_text(str)` is called for every decoded piece.
-        opts: thinking, on_progress, max_tokens, temperature, compact_at (raise
-        NeedsCompaction above this prompt size), no_cache, priority.
+        opts: thinking, effort (the chat's reasoning effort), on_progress, max_tokens,
+        temperature, compact_at (raise NeedsCompaction above this prompt size), no_cache,
+        priority.
         Returns {"text", "finish_reason", "stopped", "stats"}."""
         return self._call(self._generate, session_id, messages, tools, opts, on_text,
                           should_stop, priority=opts.get("priority", 0), owner=session_id)
@@ -223,39 +288,86 @@ class Engine:
         except Exception:  # noqa: BLE001 - state and error are set by _load
             pass
 
-    def _load(self, model_id: str):
+    def _load(self, model_id: str, download: bool = True, should_stop=None):
         if self.state == "ready" and self.model_id == model_id:
             return
+        if not download and not self.is_local(model_id):
+            raise NotDownloaded(model_id)
         self._unload()
         self.state, self.error, self.model_id = "loading", None, model_id
         log.info("loading %s", model_id)
         t0 = time.time()
         try:
-            from mlx_lm import load
-            self.model, self.tok = load(model_id)
+            path = self._fetch(model_id, should_stop)
+            self.state = "loading"
+            t0 = time.time()
+            self.backend = _backend(path)
+            if self.backend == "vlm":
+                self.model, self.tok, self._vision = _load_vlm(path)
+            else:
+                from mlx_lm import load
+                self.model, self.tok = load(str(path))
+            self.model_path = path
+        except Cancelled:
+            self.state, self.model_id = "idle", None      # the download goes on by itself
+            raise
         except Exception as e:
-            self.state, self.error = "error", f"{type(e).__name__}: {e}"
-            self.model = self.tok = None
+            self.state, self.error = "error", _load_error(e)
+            self.model = self.tok = self._vision = None
             log.exception("loading %s failed", model_id)
             raise
         tmpl = getattr(self.tok, "chat_template", None)
         self.template = (tmpl.replace(_STRIP_CONDITION, "{%- if true %}")
                          if isinstance(tmpl, str) and _STRIP_CONDITION in tmpl else None)
         caps = model_capabilities(getattr(self.model, "config", None), tmpl)
-        self.can_think, self.has_vision = caps["thinking"], caps["vision"]
-        self.has_vision = ((self.has_vision or _snapshot_has_vision(model_id))
-                           and _vision_runtime())
+        self.can_think, self.efforts = caps["thinking"], caps["efforts"]
+        if self.backend == "vlm":
+            self.has_vision = self._vision is not None
+        else:
+            self.has_vision = ((caps["vision"] or _snapshot_has_vision(path)) and _vision_runtime())
         vocab = self.tok.get_vocab()
         self._think_end, self._im_start = vocab.get("</think>"), vocab.get("<|im_start|>")
+        ids = self.tok.encode("system", add_special_tokens=False)
+        self._system_tok = ids[0] if len(ids) == 1 else None
         self._enc, self._enc_checks, self._im_start_ok = None, 0, True
+        self._local[model_id] = (time.time(), True)
         self.state = "ready"
-        log.info("loaded %s in %.1fs", model_id, time.time() - t0)
+        log.info("loaded %s (%s) in %.1fs", model_id, "mlx-vlm" if self.backend == "vlm" else "mlx-lm",
+                 time.time() - t0)
+
+    def _fetch(self, model_id: str, should_stop=None) -> Path:
+        """The model's local folder, downloading it first (with progress) if needed. When
+        the user stops waiting, the download continues in the background."""
+        from . import models
+        path = models.local_path(model_id)
+        if path is not None:
+            return path
+        if self.downloads is None:      # no download manager (tests, scripts)
+            from huggingface_hub import snapshot_download
+            return Path(snapshot_download(model_id, allow_patterns=models.PATTERNS))
+        self.state = "downloading"
+        log.info("downloading %s", model_id)
+        self.downloads.start(model_id)
+        while True:
+            job = self.downloads.get(model_id) or {"state": "error"}
+            if job["state"] != "downloading":
+                break
+            if should_stop and should_stop():
+                raise Cancelled()
+            time.sleep(0.2)
+        if job.get("state") != "done":
+            raise RuntimeError(job.get("error") or "The download was stopped")
+        path = models.local_path(model_id)
+        if path is None:
+            raise RuntimeError("The download finished, but some model files are missing")
+        return path
 
     def _unload(self):
         if self.model is None and self.state != "error":
             return
         import mlx.core as mx
         self.model = self.tok = self.template = None
+        self.model_id = self.model_path = self.backend = self.efforts = None
         self._vision = None
         self._caches.clear()
         self._live = self._base = self._enc = None
@@ -263,22 +375,43 @@ class Engine:
         mx.clear_cache()
         self.state = "idle"
 
-    def _ensure_model(self):
+    def _ensure_model(self, download: bool = False, should_stop=None):
+        """Load the model if needed. Only work the user asked for (a message) may download
+        it; warming up, counting and tidying never start a download."""
         if self.state != "ready":
-            self._load(self.cfg["model"])
+            self._load(self.cfg["model"], download=download, should_stop=should_stop)
 
     # ------------------------------------------------------------------ inference
 
-    def _render(self, messages, tools, thinking, generation=True) -> list:
+    def _render(self, messages, tools, thinking, generation=True, effort=None) -> list:
         self._ensure_model()
         kw = {"tools": tools or None, "add_generation_prompt": generation, "tokenize": False,
               "enable_thinking": bool(thinking)}
+        level = self._native_effort(effort, thinking)
+        if level is not None:
+            # The template writes the effort into the system block. It stays the chat's
+            # effort on every step, so the prompt keeps its start and the cache stays valid.
+            kw["enable_thinking"], kw["reasoning_effort"] = None, level
         if self.template:
             kw["chat_template"] = self.template
         clean = [{k: v for k, v in m.items() if k in ("role", "content", "tool_calls")}
                  for m in messages]
         text = self.tok.apply_chat_template(clean, **kw)
+        if level not in (None, "off") and generation and not thinking:
+            text += "</think>"          # this step acts without thinking first
         return self._encode(text)
+
+    def _native_effort(self, effort, thinking):
+        """The template's own reasoning level for a chat's effort (off, low, medium,
+        high), or None when the template has no such levels."""
+        levels = self.efforts
+        if not levels:
+            return None
+        effort = effort or ("high" if thinking else "off")
+        on = [x for x in levels if x != "off"]
+        if effort == "off" or not on:
+            return "off" if "off" in levels else None
+        return {"low": on[0], "high": on[-1]}.get(effort, on[len(on) // 2])
 
     def _encode(self, text: str) -> list:
         """Tokenize a prompt, reusing the tokens of the last prompt up to the last
@@ -316,13 +449,15 @@ class Engine:
         return tokens
 
     def _boundary(self, tokens) -> int:
-        """End of the system block: the position of the second <|im_start|>."""
-        start = self._im_start
+        """End of the system part: the <|im_start|> of the first message that is not a
+        system message (some templates put the tool list and the system prompt into two
+        system blocks)."""
+        start, system = self._im_start, self._system_tok
         seen = 0
         for i, t in enumerate(tokens):
             if t == start:
                 seen += 1
-                if seen == 2:
+                if seen >= 2 and (system is None or i + 1 >= len(tokens) or tokens[i + 1] != system):
                     return i
         return 0
 
@@ -400,16 +535,18 @@ class Engine:
         log.info("shared prefix ready: %d tokens", b)
         return cache, b
 
-    def _warm(self, messages, tools):
+    def _warm(self, messages, tools, effort=None):
+        if self.state != "ready" and not self.is_local(self.cfg["model"]):
+            return                      # never download just because someone may type
         self._ensure_model()
         if messages:
-            tokens = self._render(messages, tools, False)
+            tokens = self._render(messages, tools, False, effort=effort)
             self._ensure_base(tokens, self._others_waiting, lambda done, total: None)
 
-    def _prewarm(self, key, messages, tools, thinking):
+    def _prewarm(self, key, messages, tools, thinking, effort=None):
         if self.state != "ready" or self._others_waiting():
             return False
-        tokens = self._render(messages, tools, thinking, generation=False)
+        tokens = self._render(messages, tools, thinking, generation=False, effort=effort)
         if len(tokens) < 2:
             return False
         cache, cached = self._take_cache(key, tokens, keep=True)
@@ -436,8 +573,9 @@ class Engine:
         from mlx_lm import stream_generate
 
         on_progress = opts.get("on_progress") or (lambda done, total: None)
+        self._ensure_model(download=True, should_stop=should_stop)
         thinking = bool(opts.get("thinking")) and self._ready_can_think()
-        tokens = self._render(messages, tools, thinking)
+        tokens = self._render(messages, tools, thinking, effort=opts.get("effort"))
         limit = self.cfg["max_context"]
         if opts.get("compact_at") and len(tokens) > opts["compact_at"]:
             raise NeedsCompaction(len(tokens))
@@ -541,7 +679,7 @@ class Engine:
             import mlx.core as mx
             from mlx.utils import tree_flatten, tree_unflatten
             from mlx_vlm import load as vlm_load
-            vlm, processor = vlm_load(self.model_id, lazy=True)
+            vlm, processor = vlm_load(str(self.model_path or self.model_id), lazy=True)
             ours = dict(tree_flatten(self.model.language_model.parameters()))
             theirs = dict(tree_flatten(vlm.language_model.parameters()))
             shared = [(k, v) for k, v in ours.items()
@@ -555,7 +693,7 @@ class Engine:
         return self._vision
 
     def _describe(self, paths, text, should_stop):
-        self._ensure_model()
+        self._ensure_model(download=True, should_stop=should_stop)
         if not self.has_vision:
             raise RuntimeError("This model cannot look at images")
         from mlx_vlm import stream_generate
@@ -580,12 +718,19 @@ class Engine:
 
 
 def model_capabilities(cfg, template) -> dict:
-    """What a model can do, read from its config and chat template."""
+    """What a model can do, read from its config and chat template. efforts: the
+    reasoning levels the template itself takes (Qwen4: off, low, high, xhigh), or None."""
     if not isinstance(cfg, dict):
         cfg = getattr(cfg, "__dict__", {}) or {}
     tmpl = template if isinstance(template, str) else ""
-    return {"thinking": "enable_thinking" in tmpl or "<think>" in tmpl,
-            "vision": "vision_config" in cfg}
+    efforts = None
+    if "reasoning_effort" in tmpl:
+        m = re.search(r"reasoning_effort\s+(?:not\s+)?in\s*[\(\[]([^\)\]]*)[\)\]]", tmpl)
+        found = re.findall(r"['\"](\w+)['\"]", m.group(1)) if m else []
+        order = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        efforts = sorted(set(found), key=lambda x: order.index(x) if x in order else 99) or None
+    return {"thinking": "enable_thinking" in tmpl or "<think>" in tmpl or bool(efforts),
+            "vision": "vision_config" in cfg, "efforts": efforts}
 
 
 def _vision_runtime() -> bool:
@@ -594,13 +739,49 @@ def _vision_runtime() -> bool:
     return importlib.util.find_spec("mlx_vlm") is not None
 
 
-def _snapshot_has_vision(model_id: str) -> bool:
+def _snapshot_has_vision(path) -> bool:
     try:
-        from huggingface_hub import snapshot_download
-        import json
-        from pathlib import Path
-        path = Path(model_id) if Path(model_id).is_dir() else Path(
-            snapshot_download(model_id, local_files_only=True, allow_patterns=["config.json"]))
-        return "vision_config" in json.loads((path / "config.json").read_text())
+        return "vision_config" in json.loads((Path(path) / "config.json").read_text())
     except Exception:  # noqa: BLE001 - unknown means no
         return False
+
+
+def _backend(path) -> str:
+    """"lm" when mlx-lm knows the architecture, "vlm" for the newest ones that only
+    mlx-vlm runs so far (Qwen4). Raises when neither does."""
+    cfg = json.loads((Path(path) / "config.json").read_text())
+    try:
+        from mlx_lm.utils import _get_classes
+        _get_classes(cfg)
+        return "lm"
+    except Exception:  # noqa: BLE001 - try mlx-vlm next
+        pass
+    if _vision_runtime():
+        try:
+            from mlx_vlm.utils import get_model_and_args
+            get_model_and_args(cfg)
+            return "vlm"
+        except Exception:  # noqa: BLE001 - reported below
+            pass
+    kind = cfg.get("model_type") or "this kind of"
+    raise RuntimeError(f"The installed MLX cannot run {kind} models yet. "
+                       "Run `kop update` to get a newer one, or pick another model.")
+
+
+def _load_vlm(path):
+    """(VlmText model, mlx-lm tokenizer, (vision model, processor) or None)."""
+    from mlx_lm.utils import load_tokenizer
+    from mlx_vlm import load as vlm_load
+    vlm, processor = vlm_load(str(path))
+    tok = load_tokenizer(Path(path))
+    vision = (vlm, processor) if getattr(vlm, "vision_tower", None) is not None else None
+    return VlmText(vlm), tok, vision
+
+
+def _load_error(e: Exception) -> str:
+    text = str(e)
+    if isinstance(e, RuntimeError) and text:
+        return text
+    if "out of memory" in text.lower() or "insufficient memory" in text.lower():
+        return "Not enough memory for this model. Pick a smaller one."
+    return f"{type(e).__name__}: {text}"

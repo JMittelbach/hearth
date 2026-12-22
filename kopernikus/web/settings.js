@@ -79,11 +79,15 @@
       catch (err) { toast(err.message, "error"); }
     } });
     const list = models ? models.models : [];
-    if (!list.some((m) => m.id === c.model)) modelSel.append(h("option", { value: c.model }, H.shortModel(c.model)));
-    for (const m of list) modelSel.append(h("option", { value: m.id, selected: m.id === c.model }, `${H.shortModel(m.id)} · ${H.secs(m.size_gb)} GB`));
-    const state = { idle: "Not loaded. Loads with the first message.", loading: "Loading…", ready: `Loaded · ${H.secs(e.memory_gb)} GB in memory`, error: e.error || "Failed to load" }[e.state] || "";
+    if (!list.some((m) => m.id === c.model)) modelSel.append(h("option", { value: c.model }, (H.modelLabel ? H.modelLabel(c.model) : H.shortModel(c.model)) + (e.local === false ? " (not downloaded)" : "")));
+    for (const m of list) modelSel.append(h("option", { value: m.id, selected: m.id === c.model }, `${H.modelLabel ? H.modelLabel(m.id) : H.shortModel(m.id)} · ${H.secs(m.size_gb)} GB`));
+    const state = { idle: e.local === false ? "Not downloaded yet. Downloads with the first message." : "Not loaded. Loads with the first message.",
+      downloading: e.download ? `Downloading · ${H.downloadLine(e.download)}` : "Downloading…",
+      loading: "Loading…", ready: `Loaded · ${H.secs(e.memory_gb)} GB in memory`, error: e.error || "Failed to load" }[e.state] || "";
     wrap.append(section("model", "Model",
-      row("Model", h("span", {}, state, " · ", h("span", { class: "mono" }, "kop pull <name>"), " adds MLX models from Hugging Face."), modelSel),
+      row("Model", state, modelSel),
+      row("Get more models", "Download Qwen3.5, Qwen4 and other MLX models from Hugging Face, see what fits this computer, and remove models you no longer use.",
+        h("button", { class: "btn", type: "button", onclick: () => H.openModels() }, icon("download"), "Manage models")),
       row("Context window", "How much of a chat the model sees at once. Larger windows need more memory and get slower when full.",
         seg(CONTEXT, c.max_context, (v) => save({ max_context: v }))),
       row("Tidy context automatically", "While you read, Kopernikus clears old tool output and keeps a summary of earlier work, so long chats stay fast. Without it, a full chat stops with an error.",
@@ -178,7 +182,7 @@
     let data;
     try { data = await api("GET", "/api/models"); models = data; } catch (e) { toast(e.message, "error"); return; }
     const items = data.models.map((m) => H.popItem({
-      label: H.shortModel(m.id),
+      label: H.modelLabel ? H.modelLabel(m.id) : H.shortModel(m.id),
       sub: [`${H.secs(m.size_gb)} GB`, m.bits ? `${m.bits}-bit` : null, m.thinking ? "thinking" : null, m.vision ? "images" : null]
         .filter(Boolean).join(" · "),
       icon: "cpu", checked: m.id === data.current,
@@ -189,7 +193,11 @@
       },
     }));
     const content = [h("div", { class: "pop-label" }, "Model"), ...items];
-    if (!data.models.length) content.push(h("div", { class: "pop-note" }, "No MLX models found."));
+    for (const d of H.activeDownloads ? H.activeDownloads() : []) {
+      content.push(H.popItem({ label: H.modelLabel(d.repo), sub: "Downloading · " + H.downloadLine(d), icon: "download", onclick: () => H.openModels() }));
+    }
+    if (!data.models.length && !(H.activeDownloads && H.activeDownloads().length)) content.push(h("div", { class: "pop-note" }, "No models downloaded yet."));
+    content.push(H.popItem({ label: "Get more models…", sub: "Qwen3.5, Qwen4 and any MLX model", icon: "plus", onclick: () => H.openModels() }));
     if (canThink()) {
       const cur = H.currentSetting ? H.currentSetting("effort") || "off" : "off";
       content.push(h("div", { class: "pop-sep" }), h("div", { class: "pop-label" }, "Reasoning effort"),
@@ -201,20 +209,22 @@
         try { await api("POST", "/api/models/unload"); H.pollStatus(); toast("Memory freed"); } catch (e) { toast(e.message, "error"); }
       } }));
     }
-    content.push(h("div", { class: "pop-note", html: "More models: <code>kop pull mlx-community/&lt;name&gt;</code>" }));
     H.popover(chip, content, { above: true, align: "right", width: 300 });
   };
 
   H.renderModelChip = function renderModelChip() {
     const e = S.engine;
     const chip = $("#model-chip");
-    chip.querySelector(".dot").className = "dot " + (!S.online ? "error" : e ? e.state : "");
-    chip.querySelector(".model-name").textContent = !S.online ? "Offline" : e ? H.shortModel(e.model) : "…";
+    chip.querySelector(".dot").className = "dot " + (!S.online ? "error" : e ? (e.state === "downloading" ? "loading" : e.state) : "");
+    const dl = e && e.state === "downloading" && e.download && e.download.total ? ` · ${Math.floor(e.download.pct)} %` : "";
+    chip.querySelector(".model-name").textContent = !S.online ? "Offline" : e ? (e.label || H.shortModel(e.model)) + dl : "…";
     const effort = H.currentSetting ? H.currentSetting("effort") || "off" : "off";
     const ef = chip.querySelector(".effort");
     ef.textContent = S.online && canThink() && effort !== "off" ? (H.EFFORTS.find((x) => x.key === effort) || {}).label || "" : "";
     chip.title = !S.online ? "The Kopernikus service is not running" : !e ? "" : {
-      idle: "Not loaded yet. It loads with the first message.", loading: "Loading the model…", error: e.error || "Failed to load",
+      idle: e.local === false ? "Not downloaded yet. It downloads with the first message." : "Not loaded yet. It loads with the first message.",
+      downloading: e.download ? "Downloading · " + H.downloadLine(e.download) : "Downloading the model…",
+      loading: "Loading the model…", error: e.error || "Failed to load",
       ready: `Loaded · ${H.secs(e.memory_gb)} GB in memory`,
     }[e.state] || e.state;
   };

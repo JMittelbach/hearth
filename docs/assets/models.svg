@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440" role="img" aria-labelledby="title desc">
+<title id="title">Models in Kopernikus</title>
+<desc id="desc">Six model cards: Qwen3.5 9B, 4 bit, 6 GB, needs 16 GB of memory, in use and the default; Qwen4 35B-A3B, 3 bit, 25.2 GB, needs 48 GB of memory, new and downloading at 60 percent; Qwen3.5 35B-A3B, 20.4 GB, 36 GB of memory; Qwen3 Coder 30B-A3B, 17.2 GB, 32 GB of memory; Qwen3.5 4B and 2B for 8 GB of memory. Next to them a terminal runs kop pull qwen4 with a pixel progress bar and kop models lists the models. In the app the model menu has Get more models; in the terminal there are /model and kop pull.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif;fill:#edf0f5}.heading{font-size:24px;font-weight:700}.body{font-size:16px;fill:#b9c1cf}.name{font-size:17px;font-weight:700}.meta{font-size:14px;fill:#b9c1cf}.tag{font-size:12px;font-weight:700;letter-spacing:.04em}.mono{font-family:Menlo,Consolas,monospace;font-size:13.5px;fill:#d7dbe3}.dim{fill:#8a91a0}.prompt{fill:#cdb0ff}.ok{fill:#73c991}.note{font-size:14px;fill:#b9c1cf}</style>
+<path fill="#12151b" d="M12 0h976v6h6v6h6v416h-6v6h-6v6H12v-6h-6v-6H0V12h6v-6h6z"/>
+<g shape-rendering="crispEdges">
+<path fill="#20252f" stroke="#a78bfa" stroke-width="2" d="M32 100h280v4h4v4h4v68h-4v4h-4v4H32v-4h-4v-4H24V108h4v-4h4z"/>
+<rect x="43" y="116" width="3" height="3" fill="#a78bfa"/><rect x="49" y="116" width="3" height="3" fill="#a78bfa"/><rect x="55" y="116" width="3" height="3" fill="#a78bfa"/><rect x="40" y="119" width="21" height="3" fill="#a78bfa"/><rect x="43" y="122" width="3" height="3" fill="#a78bfa"/><rect x="55" y="122" width="3" height="3" fill="#a78bfa"/><rect x="40" y="125" width="6" height="3" fill="#a78bfa"/><rect x="49" y="125" width="3" height="3" fill="#a78bfa"/><rect x="55" y="125" width="6" height="3" fill="#a78bfa"/><rect x="43" y="128" width="3" height="3" fill="#a78bfa"/><rect x="55" y="128" width="3" height="3" fill="#a78bfa"/><rect x="40" y="131" width="21" height="3" fill="#a78bfa"/><rect x="43" y="134" width="3" height="3" fill="#a78bfa"/><rect x="49" y="134" width="3" height="3" fill="#a78bfa"/><rect x="55" y="134" width="3" height="3" fill="#a78bfa"/>
+<path fill="#2d2645" d="M248 112h54v2h2v2h2v12h-2v2h-2v2H248v-2h-2v-2H244V116h2v-2h2z"/>
+<path fill="#20252f" stroke="#cdb0ff" stroke-width="2" d="M340 100h280v4h4v4h4v68h-4v4h-4v4H340v-4h-4v-4H332V108h4v-4h4z"/>
+<rect x="351" y="116" width="3" height="3" fill="#a78bfa"/><rect x="357" y="116" width="3" height="3" fill="#a78bfa"/><rect x="363" y="116" width="3" height="3" fill="#a78bfa"/><rect x="348" y="119" width="21" height="3" fill="#a78bfa"/><rect x="351" y="122" width="3" height="3" fill="#a78bfa"/><rect x="363" y="122" width="3" height="3" fill="#a78bfa"/><rect x="348" y="125" width="6" height="3" fill="#a78bfa"/><rect x="357" y="125" width="3" height="3" fill="#a78bfa"/><rect x="363" y="125" width="6" height="3" fill="#a78bfa"/><rect x="351" y="128" width="3" height="3" fill="#a78bfa"/><rect x="363" y="128" width="3" height="3" fill="#a78bfa"/><rect x="348" y="131" width="21" height="3" fill="#a78bfa"/><rect x="351" y="134" width="3" height="3" fill="#a78bfa"/><rect x="357" y="134" width="3" height="3" fill="#a78bfa"/><rect x="363" y="134" width="3" height="3" fill="#a78bfa"/>
+<path fill="#2d2645" d="M572 112h38v2h2v2h2v12h-2v2h-2v2H572v-2h-2v-2H568V116h2v-2h2z"/>
+<rect x="382" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="391" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="400" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="409" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="418" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="427" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="436" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="445" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="454" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="463" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="472" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="481" y="164" width="7" height="8" fill="#a78bfa"/>
+<rect x="490" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="499" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="508" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="517" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="526" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="535" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="544" y="164" width="7" height="8" fill="#454c5a"/>
+<rect x="553" y="164" width="7" height="8" fill="#454c5a"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 196h280v4h4v4h4v68h-4v4h-4v4H32v-4h-4v-4H24V204h4v-4h4z"/>
+<rect x="43" y="212" width="3" height="3" fill="#8a91a0"/><rect x="49" y="212" width="3" height="3" fill="#8a91a0"/><rect x="55" y="212" width="3" height="3" fill="#8a91a0"/><rect x="40" y="215" width="21" height="3" fill="#8a91a0"/><rect x="43" y="218" width="3" height="3" fill="#8a91a0"/><rect x="55" y="218" width="3" height="3" fill="#8a91a0"/><rect x="40" y="221" width="6" height="3" fill="#8a91a0"/><rect x="49" y="221" width="3" height="3" fill="#8a91a0"/><rect x="55" y="221" width="6" height="3" fill="#8a91a0"/><rect x="43" y="224" width="3" height="3" fill="#8a91a0"/><rect x="55" y="224" width="3" height="3" fill="#8a91a0"/><rect x="40" y="227" width="21" height="3" fill="#8a91a0"/><rect x="43" y="230" width="3" height="3" fill="#8a91a0"/><rect x="49" y="230" width="3" height="3" fill="#8a91a0"/><rect x="55" y="230" width="3" height="3" fill="#8a91a0"/>
+<rect x="290" y="210" width="6" height="2" fill="#6c7382"/><rect x="290" y="212" width="6" height="2" fill="#6c7382"/><rect x="290" y="214" width="6" height="2" fill="#6c7382"/><rect x="286" y="216" width="14" height="2" fill="#6c7382"/><rect x="288" y="218" width="10" height="2" fill="#6c7382"/><rect x="290" y="220" width="6" height="2" fill="#6c7382"/><rect x="292" y="222" width="2" height="2" fill="#6c7382"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M340 196h280v4h4v4h4v68h-4v4h-4v4H340v-4h-4v-4H332V204h4v-4h4z"/>
+<rect x="351" y="212" width="3" height="3" fill="#8a91a0"/><rect x="357" y="212" width="3" height="3" fill="#8a91a0"/><rect x="363" y="212" width="3" height="3" fill="#8a91a0"/><rect x="348" y="215" width="21" height="3" fill="#8a91a0"/><rect x="351" y="218" width="3" height="3" fill="#8a91a0"/><rect x="363" y="218" width="3" height="3" fill="#8a91a0"/><rect x="348" y="221" width="6" height="3" fill="#8a91a0"/><rect x="357" y="221" width="3" height="3" fill="#8a91a0"/><rect x="363" y="221" width="6" height="3" fill="#8a91a0"/><rect x="351" y="224" width="3" height="3" fill="#8a91a0"/><rect x="363" y="224" width="3" height="3" fill="#8a91a0"/><rect x="348" y="227" width="21" height="3" fill="#8a91a0"/><rect x="351" y="230" width="3" height="3" fill="#8a91a0"/><rect x="357" y="230" width="3" height="3" fill="#8a91a0"/><rect x="363" y="230" width="3" height="3" fill="#8a91a0"/>
+<rect x="598" y="210" width="6" height="2" fill="#6c7382"/><rect x="598" y="212" width="6" height="2" fill="#6c7382"/><rect x="598" y="214" width="6" height="2" fill="#6c7382"/><rect x="594" y="216" width="14" height="2" fill="#6c7382"/><rect x="596" y="218" width="10" height="2" fill="#6c7382"/><rect x="598" y="220" width="6" height="2" fill="#6c7382"/><rect x="600" y="222" width="2" height="2" fill="#6c7382"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M32 292h280v4h4v4h4v68h-4v4h-4v4H32v-4h-4v-4H24V300h4v-4h4z"/>
+<rect x="43" y="308" width="3" height="3" fill="#8a91a0"/><rect x="49" y="308" width="3" height="3" fill="#8a91a0"/><rect x="55" y="308" width="3" height="3" fill="#8a91a0"/><rect x="40" y="311" width="21" height="3" fill="#8a91a0"/><rect x="43" y="314" width="3" height="3" fill="#8a91a0"/><rect x="55" y="314" width="3" height="3" fill="#8a91a0"/><rect x="40" y="317" width="6" height="3" fill="#8a91a0"/><rect x="49" y="317" width="3" height="3" fill="#8a91a0"/><rect x="55" y="317" width="6" height="3" fill="#8a91a0"/><rect x="43" y="320" width="3" height="3" fill="#8a91a0"/><rect x="55" y="320" width="3" height="3" fill="#8a91a0"/><rect x="40" y="323" width="21" height="3" fill="#8a91a0"/><rect x="43" y="326" width="3" height="3" fill="#8a91a0"/><rect x="49" y="326" width="3" height="3" fill="#8a91a0"/><rect x="55" y="326" width="3" height="3" fill="#8a91a0"/>
+<rect x="290" y="306" width="6" height="2" fill="#6c7382"/><rect x="290" y="308" width="6" height="2" fill="#6c7382"/><rect x="290" y="310" width="6" height="2" fill="#6c7382"/><rect x="286" y="312" width="14" height="2" fill="#6c7382"/><rect x="288" y="314" width="10" height="2" fill="#6c7382"/><rect x="290" y="316" width="6" height="2" fill="#6c7382"/><rect x="292" y="318" width="2" height="2" fill="#6c7382"/>
+<path fill="#20252f" stroke="#3b4352" stroke-width="2" d="M340 292h280v4h4v4h4v68h-4v4h-4v4H340v-4h-4v-4H332V300h4v-4h4z"/>
+<rect x="351" y="308" width="3" height="3" fill="#8a91a0"/><rect x="357" y="308" width="3" height="3" fill="#8a91a0"/><rect x="363" y="308" width="3" height="3" fill="#8a91a0"/><rect x="348" y="311" width="21" height="3" fill="#8a91a0"/><rect x="351" y="314" width="3" height="3" fill="#8a91a0"/><rect x="363" y="314" width="3" height="3" fill="#8a91a0"/><rect x="348" y="317" width="6" height="3" fill="#8a91a0"/><rect x="357" y="317" width="3" height="3" fill="#8a91a0"/><rect x="363" y="317" width="6" height="3" fill="#8a91a0"/><rect x="351" y="320" width="3" height="3" fill="#8a91a0"/><rect x="363" y="320" width="3" height="3" fill="#8a91a0"/><rect x="348" y="323" width="21" height="3" fill="#8a91a0"/><rect x="351" y="326" width="3" height="3" fill="#8a91a0"/><rect x="357" y="326" width="3" height="3" fill="#8a91a0"/><rect x="363" y="326" width="3" height="3" fill="#8a91a0"/>
+<rect x="598" y="306" width="6" height="2" fill="#6c7382"/><rect x="598" y="308" width="6" height="2" fill="#6c7382"/><rect x="598" y="310" width="6" height="2" fill="#6c7382"/><rect x="594" y="312" width="14" height="2" fill="#6c7382"/><rect x="596" y="314" width="10" height="2" fill="#6c7382"/><rect x="598" y="316" width="6" height="2" fill="#6c7382"/><rect x="600" y="318" width="2" height="2" fill="#6c7382"/>
+<path fill="#17191e" stroke="#3b4352" stroke-width="2" d="M656 100h312v4h4v4h4v260h-4v4h-4v4H656v-4h-4v-4H648V108h4v-4h4z"/>
+<rect x="650" y="102" width="324" height="26" fill="#2a2f3a"/>
+<rect x="662" y="111" width="8" height="8" fill="#f48771"/>
+<rect x="676" y="111" width="8" height="8" fill="#e5ba7d"/>
+<rect x="690" y="111" width="8" height="8" fill="#73c991"/>
+<rect x="664" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="676" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="688" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="700" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="712" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="724" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="736" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="748" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="760" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="772" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="784" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="796" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="808" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="820" y="191" width="10" height="10" fill="#a78bfa"/>
+<rect x="832" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="844" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="856" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="868" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="880" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="892" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="904" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="916" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="928" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="940" y="191" width="10" height="10" fill="#454c5a"/>
+<rect x="935" y="384" width="3" height="3" fill="#241a45"/><rect x="932" y="387" width="3" height="3" fill="#241a45"/><rect x="935" y="387" width="3" height="3" fill="#a78bfa"/><rect x="938" y="387" width="3" height="3" fill="#241a45"/><rect x="932" y="390" width="3" height="3" fill="#241a45"/><rect x="935" y="390" width="6" height="3" fill="#a78bfa"/><rect x="941" y="390" width="3" height="3" fill="#241a45"/><rect x="929" y="393" width="3" height="3" fill="#241a45"/><rect x="932" y="393" width="3" height="3" fill="#a78bfa"/><rect x="935" y="393" width="3" height="3" fill="#7c4dff"/><rect x="938" y="393" width="3" height="3" fill="#ffd166"/><rect x="941" y="393" width="3" height="3" fill="#7c4dff"/><rect x="944" y="393" width="3" height="3" fill="#241a45"/><rect x="929" y="396" width="3" height="3" fill="#241a45"/><rect x="932" y="396" width="15" height="3" fill="#7c4dff"/><rect x="947" y="396" width="3" height="3" fill="#241a45"/><rect x="926" y="399" width="3" height="3" fill="#241a45"/><rect x="929" y="399" width="21" height="3" fill="#7c4dff"/><rect x="950" y="399" width="3" height="3" fill="#241a45"/><rect x="962" y="399" width="6" height="3" fill="#241a45"/><rect x="923" y="402" width="33" height="3" fill="#241a45"/><rect x="959" y="402" width="3" height="3" fill="#241a45"/><rect x="962" y="402" width="6" height="3" fill="#cfe8ff"/><rect x="929" y="405" width="3" height="3" fill="#241a45"/><rect x="932" y="405" width="15" height="3" fill="#f6c9a4"/><rect x="947" y="405" width="3" height="3" fill="#241a45"/><rect x="956" y="405" width="3" height="3" fill="#241a45"/><rect x="959" y="405" width="3" height="3" fill="#e8b86a"/><rect x="962" y="405" width="3" height="3" fill="#b07a3c"/><rect x="965" y="405" width="3" height="3" fill="#241a45"/><rect x="929" y="408" width="3" height="3" fill="#241a45"/><rect x="932" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="935" y="408" width="3" height="3" fill="#241a45"/><rect x="938" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="941" y="408" width="3" height="3" fill="#241a45"/><rect x="944" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="947" y="408" width="3" height="3" fill="#241a45"/><rect x="953" y="408" width="3" height="3" fill="#241a45"/><rect x="956" y="408" width="3" height="3" fill="#e8b86a"/><rect x="959" y="408" width="3" height="3" fill="#b07a3c"/><rect x="962" y="408" width="3" height="3" fill="#241a45"/><rect x="929" y="411" width="3" height="3" fill="#241a45"/><rect x="932" y="411" width="3" height="3" fill="#ee9f8f"/><rect x="935" y="411" width="9" height="3" fill="#f6c9a4"/><rect x="944" y="411" width="3" height="3" fill="#ee9f8f"/><rect x="947" y="411" width="6" height="3" fill="#241a45"/><rect x="953" y="411" width="6" height="3" fill="#ffd166"/><rect x="959" y="411" width="3" height="3" fill="#241a45"/><rect x="932" y="414" width="3" height="3" fill="#241a45"/><rect x="935" y="414" width="9" height="3" fill="#f6c9a4"/><rect x="944" y="414" width="6" height="3" fill="#241a45"/><rect x="950" y="414" width="3" height="3" fill="#e8b86a"/><rect x="953" y="414" width="3" height="3" fill="#b07a3c"/><rect x="956" y="414" width="3" height="3" fill="#241a45"/><rect x="929" y="417" width="3" height="3" fill="#241a45"/><rect x="932" y="417" width="15" height="3" fill="#5b34d6"/><rect x="947" y="417" width="3" height="3" fill="#e8b86a"/><rect x="950" y="417" width="3" height="3" fill="#b07a3c"/><rect x="953" y="417" width="3" height="3" fill="#241a45"/><rect x="926" y="420" width="3" height="3" fill="#241a45"/><rect x="929" y="420" width="3" height="3" fill="#5b34d6"/><rect x="932" y="420" width="3" height="3" fill="#8b5cf6"/><rect x="935" y="420" width="9" height="3" fill="#5b34d6"/><rect x="944" y="420" width="3" height="3" fill="#e8b86a"/><rect x="947" y="420" width="3" height="3" fill="#f6c9a4"/><rect x="950" y="420" width="3" height="3" fill="#241a45"/><rect x="926" y="423" width="3" height="3" fill="#241a45"/><rect x="929" y="423" width="3" height="3" fill="#5b34d6"/><rect x="932" y="423" width="3" height="3" fill="#8b5cf6"/><rect x="935" y="423" width="9" height="3" fill="#5b34d6"/><rect x="944" y="423" width="3" height="3" fill="#b07a3c"/><rect x="947" y="423" width="3" height="3" fill="#5b34d6"/><rect x="950" y="423" width="3" height="3" fill="#241a45"/><rect x="926" y="426" width="3" height="3" fill="#241a45"/><rect x="929" y="426" width="21" height="3" fill="#5b34d6"/><rect x="950" y="426" width="3" height="3" fill="#241a45"/><rect x="929" y="429" width="6" height="3" fill="#3a2a6e"/><rect x="935" y="429" width="3" height="3" fill="#241a45"/><rect x="941" y="429" width="3" height="3" fill="#241a45"/><rect x="944" y="429" width="6" height="3" fill="#3a2a6e"/>
+</g>
+<text x="28" y="44" class="heading">Pick a model, Kopernikus downloads it</text>
+<text x="28" y="74" class="body">Qwen3.5 and Qwen4 from Hugging Face. Kopernikus checks what fits the memory of your computer.</text>
+<text x="74" y="130" class="name">Qwen3.5 9B</text>
+<text x="74" y="152" class="meta">4-bit · 6.0 GB · 16 GB memory</text>
+<text x="275" y="126" class="tag" text-anchor="middle" style="fill:#cdb0ff">IN USE</text>
+<text x="74" y="172" class="meta" style="fill:#73c991">fits this computer · the default</text>
+<text x="382" y="130" class="name">Qwen4 35B-A3B</text>
+<text x="382" y="152" class="meta">3-bit · 25.2 GB · 48 GB memory</text>
+<text x="591" y="126" class="tag" text-anchor="middle" style="fill:#cdb0ff">NEW</text>
+<text x="566" y="173" class="meta" style="fill:#cdb0ff">60 %</text>
+<text x="74" y="226" class="name">Qwen3.5 35B-A3B</text>
+<text x="74" y="248" class="meta">4-bit · 20.4 GB · 36 GB memory</text>
+<text x="74" y="268" class="meta dim">download</text>
+<text x="382" y="226" class="name">Qwen3 Coder 30B-A3B</text>
+<text x="382" y="248" class="meta">4-bit · 17.2 GB · 32 GB memory</text>
+<text x="382" y="268" class="meta dim">download</text>
+<text x="74" y="322" class="name">Qwen3.5 4B</text>
+<text x="74" y="344" class="meta">4-bit · 3.1 GB · 8 GB memory</text>
+<text x="74" y="364" class="meta dim">download</text>
+<text x="382" y="322" class="name">Qwen3.5 2B</text>
+<text x="382" y="344" class="meta">4-bit · 1.8 GB · 8 GB memory</text>
+<text x="382" y="364" class="meta dim">download</text>
+<text x="664" y="154" class="mono" xml:space="preserve"><tspan class="prompt">$</tspan> kop pull qwen4</text>
+<text x="664" y="178" class="mono" xml:space="preserve">Downloading Qwen4 35B-A3B 3-bit</text>
+<text x="664" y="226" class="mono" xml:space="preserve"><tspan class="dim">60 % · 15 GB of 25 GB · 6 min left</tspan></text>
+<text x="664" y="274" class="mono" xml:space="preserve"><tspan class="prompt">$</tspan> kop models</text>
+<text x="664" y="298" class="mono" xml:space="preserve"><tspan class="prompt">●</tspan> Qwen3.5 9B        6.0 GB</text>
+<text x="664" y="322" class="mono" xml:space="preserve">  Qwen4 35B-A3B    25.2 GB <tspan class="ok">new</tspan></text>
+<text x="664" y="346" class="mono" xml:space="preserve">  Qwen3.5 35B-A3B  20.4 GB</text>
+<text x="24" y="422" class="note">In the app: model menu → Get more models · in the terminal: /model or kop pull</text>
+</svg>
