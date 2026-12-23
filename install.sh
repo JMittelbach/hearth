@@ -194,10 +194,12 @@ if ! { "$VENV/bin/python" -m pip install -q --upgrade pip &&
   tail -n 30 "$KOPERNIKUS_HOME/logs/install.log"
   fail "Installing the Python packages failed (log: $KOPERNIKUS_HOME/logs/install.log)"
 fi
-# Image support: mlx-vlm without its declared dependencies (they pull in pandas, opencv,
-# fastapi and more); pillow and requests are all it needs here.
+# Image support and the newest model kinds (Qwen4, Inkling 2): mlx-vlm without its
+# declared dependencies (they pull in pandas, opencv, fastapi and more); pillow and
+# requests are all it needs here. Inkling 2 also reads mlx-audio's signal functions,
+# which need nothing but MLX and NumPy.
 if ! { "$VENV/bin/python" -m pip install -q pillow requests &&
-       "$VENV/bin/python" -m pip install -q --no-deps "mlx-vlm==0.8.6"; } >>"$KOPERNIKUS_HOME/logs/install.log" 2>&1; then
+       "$VENV/bin/python" -m pip install -q --no-deps "mlx-vlm==0.8.6" "mlx-audio==0.6.13"; } >>"$KOPERNIKUS_HOME/logs/install.log" 2>&1; then
   note "Image support could not be installed; everything else works"
 fi
 if [ -n "$MLX" ] && ! "$VENV/bin/python" -c 'import mlx.core as mx; mx.eval(mx.ones(4) * 2)' >>"$KOPERNIKUS_HOME/logs/install.log" 2>&1; then

@@ -16,7 +16,7 @@
     if (view === "settings") { S.settingsFocus = focus || null; H.renderSettings(); }
     if (view === "agents") { H.renderAgentsView(); H.refreshAgents(); }
     if (view === "history") { H.renderHistory(); H.refreshSessions().then(() => S.view === "history" && H.renderHistory()).catch(() => {}); }
-    if (view !== "chat" && H.preview.current) H.preview.close();
+    if (view !== "chat" && H.preview.current && !WIDE.matches) H.preview.close();
     updateActivity();
     updateHash();
     if (view === "chat") setTimeout(() => !VS && document.activeElement === document.body && $("#input").focus(), 0);
@@ -90,6 +90,7 @@
       const first = !S.engine;
       const wasDownloading = S.engine && S.engine.state === "downloading";
       S.engine = s.engine; S.version = s.version; S.system = s.system; S.sandbox = s.sandbox;
+      S.memory = s.memory; if (H.renderMemory) H.renderMemory();
       if (!S.online) { S.online = true; location.reload(); return; }
       if (H.onDownloads) H.onDownloads(s.downloads);
       if (s.engine.local === false && H.loadModels && !H.modelsData()) H.loadModels();
@@ -132,7 +133,6 @@
     H.renderChats();
     H.renderHeader();
     if (!S.sid) H.renderWelcome();
-    if (H.preview.current && H.preview.current.root !== S.project) H.preview.close();
   });
   let touched = 0;
   H.on("workspace-touched", () => {
@@ -173,6 +173,7 @@
   function bind() {
     $$(".ab-item[data-panel]").forEach((b) => b.addEventListener("click", () => onActivity(b.dataset.panel)));
     $("#ab-settings").addEventListener("click", () => H.setView(S.view === "settings" ? "chat" : "settings"));
+    $("#ab-terminal").addEventListener("click", () => H.terminal.toggle());
     $(".ab-logo").addEventListener("click", () => { H.setView("chat"); });
     $("#toggle-side").addEventListener("click", toggleSide);
     $("#model-chip").addEventListener("click", H.openModelMenu);
@@ -190,13 +191,21 @@
         if (H.layerOpen()) return;
         if ($("#app").classList.contains("drawer")) { e.preventDefault(); H.closeDrawer(); return; }
         if (H.preview.current && !WIDE.matches) { e.preventDefault(); H.preview.close(); return; }
+        // Typing in the editor or a terminal: Escape belongs to them, it never stops the agent.
+        const at = document.activeElement;
+        if (at && at.closest && at.closest("#preview, #termpanel")) return;
         if (H.running() && S.view === "chat") { e.preventDefault(); H.stop(); return; }
-        if (H.preview.current) { e.preventDefault(); H.preview.close(); return; }
         if (S.view !== "chat") { H.setView("chat"); return; }
+      }
+      if (!VS && e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "Backquote" || e.key === "`")) {
+        e.preventDefault();
+        H.terminal.toggle();
+        return;
       }
       if (!mod || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === "k" && !VS) { e.preventDefault(); H.newChat(); }
+      if (k === "s" && !e.shiftKey && !VS) { e.preventDefault(); H.preview.save(); }
+      else if (k === "k" && !VS) { e.preventDefault(); H.newChat(); }
       else if (k === "b" && !VS) { e.preventDefault(); toggleSide(); }
       else if (k === "," && !VS) { e.preventDefault(); H.setView("settings"); }
       else if (!VS && ["1", "2", "3", "4"].includes(k)) {
@@ -223,13 +232,13 @@
     if (VS) document.body.classList.add("vscode");
     H.applyTheme();
     H.hydrateIcons();
-    if (!H.mac) for (const el of document.querySelectorAll("[title*='⌘']")) el.title = H.keys(el.title);
+    if (!H.mac) for (const el of document.querySelectorAll("[title*='⌘'], [title*='⌃']")) el.title = H.keys(el.title);
     H.bindChat();
     bind();
     H.renderRun();
     try {
       const [cfg, st, fs] = await Promise.all([api("GET", "/api/config"), api("GET", "/api/status"), api("GET", "/api/fs")]);
-      S.config = cfg; S.engine = st.engine; S.version = st.version; S.system = st.system; S.sandbox = st.sandbox; S.home = fs.home;
+      S.config = cfg; S.engine = st.engine; S.version = st.version; S.system = st.system; S.sandbox = st.sandbox; S.home = fs.home; S.memory = st.memory;
       if (H.onDownloads) H.onDownloads(st.downloads);
       if (st.engine.local === false && H.loadModels) H.loadModels();
       H.applyTheme();
@@ -248,6 +257,8 @@
       S.panel = H.store.get("panel") || "chats";
       renderPanel();
       H.refreshGit();
+      H.preview.init();
+      H.terminal.start();
     }
     S.view = "chat";
     const fromHash = !VS && location.hash;

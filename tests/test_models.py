@@ -28,7 +28,8 @@ def fake_worker(script: str):
 
 class CatalogTest(unittest.TestCase):
     def test_what_fits_follows_the_memory(self):
-        q4_3bit, q4_4bit = models.CATALOG[-2], models.CATALOG[-1]
+        q4_3bit = models.entry("mlx-community/Qwen4-35B-A3B-3bit")
+        q4_4bit = models.entry("mlx-community/Qwen4-35B-A3B-4bit")
         self.assertEqual(models.fit(q4_3bit["size_gb"], 48), "fits")
         self.assertEqual(models.fit(q4_4bit["size_gb"], 48), "tight")
         self.assertEqual(models.fit(q4_4bit["size_gb"], 64), "fits")
@@ -38,7 +39,7 @@ class CatalogTest(unittest.TestCase):
     def test_recommended_model(self):
         self.assertEqual(models.recommended(48), "mlx-community/Qwen3.5-9B-4bit")
         self.assertEqual(models.recommended(16), "mlx-community/Qwen3.5-9B-4bit")
-        self.assertEqual(models.recommended(8), "mlx-community/Qwen3.5-4B-4bit")
+        self.assertEqual(models.recommended(8), "mlx-community/Qwen3.5-2B-4bit")    # 4B is tight on 8 GB
         self.assertEqual(models.recommended(6), "mlx-community/Qwen3.5-2B-4bit")
 
     def test_short_names(self):
@@ -49,7 +50,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(models.resolve("coder", 48), "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit")
         self.assertEqual(models.resolve("someone/Any-Model-4bit"), "someone/Any-Model-4bit")
         with self.assertRaises(ValueError):
-            models.resolve("llama")
+            models.resolve("no-such-model")
 
     def test_short_names_match_words_and_display_names_first(self):
         # "4b" is Qwen3.5 4B, not every model whose Hugging Face name ends in 4bit.
@@ -57,7 +58,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(models.resolve("2b", 48), "mlx-community/Qwen3.5-2B-4bit")
         self.assertEqual(models.resolve("qwen4 4bit", 48), "mlx-community/Qwen4-35B-A3B-4bit")
         self.assertEqual(models.resolve("qwen4-35b-a3b-4bit", 16), "mlx-community/Qwen4-35B-A3B-4bit")
-        self.assertEqual(models.resolve("qwen3.5-35b", 48), "mlx-community/Qwen3.5-35B-A3B-4bit")
+        self.assertEqual(models.resolve("qwen3.6-35b", 48), "mlx-community/Qwen3.6-35B-A3B-4bit")
         self.assertEqual(models.resolve("Qwen3.5 9B", 48), "mlx-community/Qwen3.5-9B-4bit")
         for empty in ("", "   "):
             with self.assertRaises(ValueError):
@@ -335,8 +336,8 @@ class PullTest(unittest.TestCase):
         self.assertIn("Qwen3.5 9B is already downloaded.", out)
 
     def test_unknown_names_are_explained(self):
-        code, out, fetched, _ = self.pull("llama")
-        self.assertIn("Unknown model 'llama'", str(code))
+        code, out, fetched, _ = self.pull("no-such-model")
+        self.assertIn("Unknown model 'no-such-model'", str(code))
 
 
 class StubDownloads:
@@ -446,6 +447,16 @@ class ModelsApiTest(unittest.TestCase):
         self.assertTrue(data["cache"].startswith(("~/", "/")))
         self.assertIn("downloads", self.call("GET", "/api/status")[1])
 
+    def test_memory_meter_only_when_it_is_on(self):
+        self.assertIsNone(self.call("GET", "/api/status")[1]["memory"])
+        code, cfg = self.call("PATCH", "/api/config", {"show_memory": True})
+        self.assertEqual((code, cfg["show_memory"]), (200, True))
+        m = self.call("GET", "/api/status")[1]["memory"]
+        self.assertGreater(m["total_gb"], 0)
+        self.assertTrue(0 < m["used_gb"] <= m["total_gb"])
+        self.assertTrue(0 <= m["app_gb"] < m["total_gb"])      # this small test process
+        self.assertEqual(self.call("PATCH", "/api/config", {"show_memory": "yes"})[0], 400)
+
     def test_download_cancel_and_guards(self):
         code, data = self.call("POST", "/api/models/download", {"model": "qwen4"})
         self.assertEqual(code, 200)
@@ -454,7 +465,7 @@ class ModelsApiTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/status")[1]["downloads"][repo]["state"], "downloading")
         self.assertEqual(self.call("POST", "/api/models/cancel", {"model": repo})[0], 200)
         self.assertEqual(self.call("POST", "/api/models/cancel", {"model": repo})[0], 400)
-        code, data = self.call("POST", "/api/models/download", {"model": "llama"})
+        code, data = self.call("POST", "/api/models/download", {"model": "no-such-model"})
         self.assertEqual(code, 400)
         self.assertIn("Unknown model", data["error"])
         code, data = self.call("POST", "/api/models/delete", {"model": "mlx-community/Qwen3.5-9B-4bit"})

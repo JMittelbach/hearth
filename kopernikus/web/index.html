@@ -19,6 +19,7 @@
     <button class="ab-item" type="button" data-panel="git" title="Source Control (⌘3)" aria-label="Source Control" data-icon="branch"><span class="ab-badge" id="git-badge"></span></button>
     <button class="ab-item" type="button" data-panel="agents" title="Agents (⌘4)" aria-label="Agents" data-icon="bot"><span class="ab-badge" id="agents-badge"></span></button>
     <div class="ab-spacer"></div>
+    <button class="ab-item" type="button" id="ab-terminal" title="Terminal (⌃`)" aria-label="Terminal" data-icon="terminal"></button>
     <button class="ab-item" type="button" id="ab-settings" title="Settings (⌘,)" aria-label="Settings" data-icon="gear"></button>
   </nav>
 
@@ -51,15 +52,16 @@
         <div id="conversation" class="conversation" aria-live="polite"></div>
       </div>
       <button id="jump" class="jump" type="button" title="Jump to the end" data-icon="arrow-down"></button>
+      <div class="drop-hint" aria-hidden="true"><div class="dh-card"><span class="dh-ico" data-icon="plus"></span><b>Drop to attach</b><span>Images, documents, data and code, up to 50 MB each</span></div></div>
 
       <footer class="composer-wrap">
         <div id="queue" class="queue" aria-label="Queued messages"></div>
         <form id="composer" class="composer">
           <div id="slash" class="slash"></div>
-          <div id="attachments" class="attachments" aria-label="Attached images"></div>
+          <div id="attachments" class="attachments" aria-label="Attachments"></div>
           <textarea id="input" rows="1" placeholder="Ask Kopernikus to do something…" autocomplete="off" spellcheck="false" aria-label="Message"></textarea>
           <div class="composer-bar">
-            <button id="attach" class="cb-icon" type="button" title="Attach images (or paste them)" aria-label="Attach images" data-icon="plus"></button>
+            <button id="attach" class="cb-icon" type="button" title="Attach images and files (or drop them on the chat)" aria-label="Attach images and files" data-icon="plus"></button>
             <button id="mode" class="cb-pill" type="button" title="What Kopernikus may do without asking"></button>
             <span class="grow"></span>
             <button id="model-chip" class="cb-pill model-chip" type="button" title="Model and reasoning effort">
@@ -67,11 +69,14 @@
             </button>
             <button id="send" class="send" type="submit" title="Send (Enter)" data-icon="arrow-up"></button>
           </div>
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <input id="file-input" type="file" multiple hidden>
         </form>
         <div class="composer-foot">
           <span id="ws-row" class="ws-row"></span>
           <span id="hint" class="hint"></span>
+          <button id="memory" class="memory hidden" type="button" title="Memory">
+            <span class="mem-bar"><i class="mine"></i><i class="other"></i></span><span class="mem-text"></span><span class="mem-pct"></span>
+          </button>
           <button id="context" class="context" type="button" title="Context window">
             <span class="ring"><svg viewBox="0 0 20 20"><circle class="bg" cx="10" cy="10" r="7.5"/><circle class="fg" cx="10" cy="10" r="7.5"/></svg></span>
             <span class="ctx-text"></span>
@@ -85,7 +90,8 @@
     <section class="view" id="view-settings" data-view="settings"></section>
   </main>
 
-  <aside id="preview" class="preview" aria-label="Preview"></aside>
+  <aside id="preview" class="preview" aria-label="Editor"></aside>
+  <section id="termpanel" class="termpanel" aria-label="Terminal"></section>
 </div>
 <div id="layer"></div>
 <div id="toasts" class="toasts"></div>
@@ -95,6 +101,8 @@
 <script src="/static/chat.js"></script>
 <script src="/static/fileicons.js"></script>
 <script src="/static/panels.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/terminal.js"></script>
 <script src="/static/agents.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/models.js"></script>

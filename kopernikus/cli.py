@@ -146,21 +146,33 @@ def _models_view(cfg) -> dict:
     installed = local_models(max_age=0)
     mem = models.memory_gb()
     return {"models": installed, "current": cfg["model"], "downloads": {},
-            "catalog": models.catalog_view({m["id"] for m in installed}, mem),
-            "recommended": models.recommended(mem), "memory_gb": mem, "free_gb": models.free_disk_gb()}
+            **models.overview({m["id"] for m in installed}, mem),
+            "memory_gb": mem, "free_gb": models.free_disk_gb()}
 
 
 def cmd_models(a, cfg):
     from . import models
     v = _models_view(cfg)
     current, downloads = v.get("current") or cfg["model"], v.get("downloads") or {}
-    print(_style("1", "Models") + _style("2", f" · {v.get('memory_gb', 0):g} GB of memory, "
-                                              f"{v.get('free_gb', 0):g} GB free on disk"))
-    print()
-    fit_style = {"fits": "32", "tight": "33", "too_big": "31"}
+    hw = v.get("hardware") or {}
+    where = hw.get("summary") or f"{v.get('memory_gb', 0):g} GB of memory"
+    print(_style("1", "Models") + _style("2", f" · {where} · {v.get('free_gb', 0):g} GB free on disk"))
+    if hw.get("note"):
+        print(_style("33", "  " + hw["note"]))
     catalog = v.get("catalog") or []
+    by_id = {m["id"]: m for m in catalog}
+    picks = [(label, by_id.get(v.get(key))) for key, label in (("recommended", "Start with"),
+                                                                ("smarter", "Smarter, still quick here"))]
+    picks = [(label, m) for label, m in picks if m]
+    if picks:
+        print()
+        print("  " + _style("2", "   ·   ").join(_style("2", label + ": ") + models.display_name(m) for label, m in picks))
     width = max(len(models.display_name(m)) for m in catalog) + 2
-    for m in catalog:
+    fit_style = {"fits": "32", "tight": "33", "too_big": "31"}
+    speed_style = {"fast": "32", "ok": "0", "slow": "33"}
+    speed_words = {"fast": "fast", "ok": "medium", "slow": "slow"}
+
+    def line(m):
         d = downloads.get(m["id"]) or {}
         notes = []
         if m["id"] == current:
@@ -173,24 +185,43 @@ def cmd_models(a, cfg):
             notes.append("partly downloaded")
         if m["id"] == v.get("recommended"):
             notes.append("recommended")
+        if m.get("fit") in ("tight", "too_big"):
+            notes.append(_style(fit_style[m["fit"]], models.fit_text(m)))
+        if m.get("tools") == "basic":
+            notes.append("weaker with tools")
+        if m.get("update"):
+            notes.append(_style("33", "needs kop update"))
         if m.get("new"):
             notes.append("new")
         mark = _style("35", "●") if m["id"] == current else _style("32", "✓") if m.get("installed") else " "
-        fit = models.fit_text(m)
-        print(f"  {mark} {models.display_name(m):<{width}}{m['size_gb']:>5.1f} GB   "
-              + _style(fit_style.get(m.get("fit"), "0"), f"{fit:<38}" if notes else fit)
-              + (_style("2", ", ".join(notes)) if notes else ""))
+        word = speed_words.get(m.get("speed")) if m.get("fit") != "too_big" else None
+        pace = _style(speed_style.get(m.get("speed"), "0"), f"{word:<8}") if word else " " * 8
+        print(f"  {mark} {models.display_name(m):<{width}}{m['size_gb']:>5.1f} GB  {pace}"
+              + _style("2", ", ".join(notes)))
+
+    sections = (("Runs well here", ("fits", "unknown", None)), ("Runs, but tight here", ("tight",)),
+                ("Too big for this computer", ("too_big",)))
+    for title, fits in sections:
+        group = [m for m in catalog if m.get("fit") in fits]
+        if group:
+            print()
+            print("  " + _style("1", title))
+            for m in group:
+                line(m)
     known = {m["id"] for m in catalog}
     others = [m for m in v.get("models") or [] if m["id"] not in known]
     if others:
         print()
-        print("  Also on this computer")
+        print("  " + _style("1", "Also on this computer"))
         for m in others:
             mark = _style("35", "●") if m["id"] == current else _style("32", "✓")
-            print(f"  {mark} {models.label(m['id']):<{width}}{m.get('size_gb') or 0:>5.1f} GB   "
+            print(f"  {mark} {models.label(m['id']):<{width}}{m.get('size_gb') or 0:>5.1f} GB  {' ' * 8}"
                   + _style("2", m["id"] + ("  in use" if m["id"] == current else "")))
     print()
-    print(_style("2", "Download one:  ") + "kop pull qwen4" + _style("2", "   (or any MLX model: kop pull mlx-community/<name>)"))
+    print(_style("2", "Speed is an estimate for this computer: fast is 25 tokens per second and more, "
+                      "medium 12 and more."))
+    print(_style("2", "Download one:  ") + "kop pull qwen4" + _style("2", ", a family: kop pull mistral, "
+                                                                        "or any MLX model: kop pull mlx-community/<name>"))
     print(_style("2", "Switch to it:  ") + "kop pull qwen4 --use" + _style("2", ", or /model in the chat"))
 
 

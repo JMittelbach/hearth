@@ -247,20 +247,21 @@
       case "loading": return { text: loadingText() };
       case "waiting": return { text: "Waiting for the model, it is busy with another chat…" };
       case "prefill":
-        return r.total > 1500 ? { text: `Reading context · ${H.num(r.done)} / ${H.num(r.total)} tokens` } : { text: "Thinking…" };
+        return r.total > 1500 ? { text: `Reading context · ${H.num(r.done)} / ${H.num(r.total)} tokens` } : { text: "Thinking…", fun: "think" };
       case "generate":
-        return lastItem && lastItem.type === "assistant" && lastItem.text ? { text: "Writing…" } : { text: "Thinking…" };
-      case "tool_call": return { text: "Planning the next step…" };
+        return lastItem && lastItem.type === "assistant" && lastItem.text ? { text: "Writing…", fun: "write" } : { text: "Thinking…", fun: "think" };
+      case "tool_call": return { text: "Planning the next step…", fun: "work" };
       case "tool": {
         const tool = [...t.items].reverse().find((x) => x.type === "tool" && x.status === "running");
-        if (!tool) return { text: "Working…" };
+        if (!tool) return { text: "Working…", fun: "work" };
         const L = describeTool(tool, true);
         return { verb: L.verb, target: L.target, mono: L.mono };
       }
       case "approval": return { text: "Waiting for your approval", wait: true };
       case "compact": return { text: "Tidying up the context…" };
       case "vision": return { text: r.of > 1 ? `Looking at image ${r.n} of ${r.of}…` : "Looking at the image…" };
-      default: return { text: "Working…" };
+      case "files": return { text: r.of > 1 ? `Reading ${r.of} files…` : "Reading the file…" };
+      default: return { text: "Working…", fun: "work" };
     }
   }
 
@@ -307,9 +308,17 @@
     head.textContent = "";
     if (live) {
       const L = liveLabel(t);
-      head.append(L.wait ? h("span", { class: "a-dot" }) : h("span", { class: "a-orbit", html: H.orbit() }),
-        h("span", { class: "a-label" },
-          L.text ? L.text : [h("span", { class: "a-verb" }, L.verb + " "), h(L.mono ? "code" : "span", { class: "a-target" }, L.target || "")]));
+      const playful = H.playful();
+      const fun = playful && L.fun ? L.fun : null;      // "Stargazing…" instead of a plain "Thinking…"
+      const seed = t.user && t.user.time ? t.user.time : 0;
+      // Kopernikus waving his wand (the same one all turn long, so he keeps moving)
+      const mark = L.wait ? h("span", { class: "a-dot" })
+        : playful ? (el._wiz || (el._wiz = H.wizard({ mode: "work", cls: "a-wiz" }))).el
+          : h("span", { class: "a-orbit", html: H.orbit() });
+      head.append(mark,
+        h("span", { class: "a-label" + (fun ? " a-fun" : ""), "data-fun": fun, "data-seed": fun ? seed : null, title: fun ? L.text : null },
+          fun ? H.funVerb(fun, seed) + "…" : L.text ? L.text
+            : [h("span", { class: "a-verb" }, L.verb + " "), h(L.mono ? "code" : "span", { class: "a-target" }, L.target || "")]));
       const secs = t.user && t.user.time ? Date.now() / 1000 - t.user.time : null;
       head.append(h("span", { class: "a-time", "data-since": t.user ? t.user.time : "" }, secs != null ? H.duration(secs) : ""));
     } else {
@@ -339,6 +348,11 @@
     document.querySelectorAll(".activity.live .a-time").forEach((n) => {
       const since = parseFloat(n.dataset.since);
       if (since) n.textContent = H.duration(now - since);
+      if (since && H.playful()) H.dragon.maybe(now - since, String(since));     // now and then, in a long turn
+    });
+    document.querySelectorAll(".activity.live .a-fun").forEach((n) => {
+      const word = H.funVerb(n.dataset.fun, parseFloat(n.dataset.seed) || 0) + "…";
+      if (n.textContent !== word) n.textContent = word;
     });
   }, 1000);
 
@@ -356,6 +370,15 @@
         return h("button", { class: "u-image", type: "button", title: img.name,
           onclick: () => (vscode ? vscode.postMessage({ type: "openExternal", url }) : window.open(url, "_blank", "noopener")) },
         h("img", { src: url, alt: img.name, loading: "lazy" }));
+      })));
+    }
+    if (it.files && it.files.length) {
+      el.append(h("div", { class: "u-files" }, ...it.files.map((f) => {
+        const url = CFG.api + f.url;
+        return h("a", { class: "u-file", href: url, download: f.name, title: `Download ${f.name}`,
+          onclick: (e) => { if (vscode) { e.preventDefault(); vscode.postMessage({ type: "openExternal", url }); } } },
+        h("span", { class: "af-icon", html: H.fileIcon ? H.fileIcon(f.name) : icon("file") }),
+        h("span", { class: "af-text" }, h("span", { class: "af-name" }, f.name), f.size != null ? h("span", { class: "af-size" }, H.fmtBytes(f.size)) : null));
       })));
     }
     const bubble = h("div", { class: "bubble" }, it.text);
@@ -736,6 +759,70 @@
   }
   H.renderMeter = renderMeter;
 
+  // ---------------------------------------------------------------- memory meter
+  const gb = (v) => (Math.round(v * 10) / 10).toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 0 : 1 });
+  function memParts() {
+    const m = S.memory, total = m.total_gb || 1;
+    const mine = Math.min(m.app_gb || 0, m.used_gb), other = Math.max(0, m.used_gb - mine);
+    return { m, total, mine, other, free: Math.max(0, total - m.used_gb), share: m.used_gb / total };
+  }
+  function fillBar(bar, p) {
+    bar.querySelector(".mine").style.width = (100 * p.mine / p.total) + "%";
+    bar.querySelector(".other").style.width = (100 * p.other / p.total) + "%";
+  }
+  function renderMemory() {
+    const btn = $("#memory");
+    if (!btn) return;
+    const on = !!(S.config || {}).show_memory && !!S.memory;
+    btn.classList.toggle("hidden", !on);
+    if (!on) return;
+    const p = memParts();
+    fillBar(btn.querySelector(".mem-bar"), p);
+    btn.querySelector(".mem-text").textContent = `${gb(p.m.used_gb)}/${gb(p.total)} GB`;
+    btn.querySelector(".mem-pct").textContent = `${Math.round(100 * p.share)}%`;
+    btn.classList.toggle("warn", p.share >= 0.85 && p.share < 0.95);
+    btn.classList.toggle("full", p.share >= 0.95);
+    btn.title = `This computer uses ${gb(p.m.used_gb)} of ${gb(p.total)} GB of memory, Kopernikus ${gb(p.mine)} GB. Click for details.`;
+    const open = $("#layer .mem-pop");
+    if (open) fillPop(open, p);
+  }
+  H.renderMemory = renderMemory;
+
+  function fillPop(pop, p) {
+    const e = S.engine || {};
+    fillBar(pop.querySelector(".mem-bar"), p);
+    pop.querySelector(".ctx-nums").textContent = `${gb(p.m.used_gb)} of ${gb(p.total)} GB used · ${Math.round(100 * p.share)}%`;
+    pop.querySelector(".v-mine").textContent = `${gb(p.mine)} GB` + (e.state === "ready" && e.memory_gb ? ` · the model ${gb(e.memory_gb)} GB` : "");
+    pop.querySelector(".v-other").textContent = `${gb(p.other)} GB`;
+    pop.querySelector(".v-free").textContent = `${gb(p.free)} GB`;
+    const unload = pop.querySelector(".mem-unload");
+    unload.disabled = e.state !== "ready" || !!e.busy;
+    unload.title = e.busy ? "Wait until Kopernikus is done" : e.state === "ready" ? "" : "No model is loaded";
+  }
+
+  function openMemoryInfo() {
+    if (!S.memory) return;
+    const cfg = S.config || {};
+    const legend = (cls, label, val) => h("div", { class: "mem-row" }, h("span", { class: "mem-key " + cls }), h("span", { class: "grow" }, label), h("span", { class: val }));
+    const mins = cfg.idle_unload_minutes;
+    const pop = h("div", { class: "ctx-pop mem-pop" },
+      h("div", { class: "ctx-title" }, "Memory"),
+      h("div", { class: "mem-bar big" }, h("i", { class: "mine" }), h("i", { class: "other" })),
+      h("div", { class: "ctx-nums" }),
+      legend("mine", "Kopernikus", "v-mine"), legend("other", "Other apps and the system", "v-other"), legend("free", "Free", "v-free"),
+      h("p", {}, mins ? `The model frees its memory after ${mins} minutes without use and loads again with your next message.` : "The model stays in memory until you free it."),
+      h("div", { class: "ctx-actions" },
+        h("button", { class: "btn mem-unload", type: "button", onclick: async () => {
+          try { await api("POST", "/api/models/unload"); toast("The model's memory is free"); await H.pollStatus(); } catch (err) { toast(err.message, "error"); }
+        } }, "Free model memory"),
+        h("button", { class: "btn ghost", type: "button", onclick: async () => {
+          H.closeLayer();
+          try { S.config = await api("PATCH", "/api/config", { show_memory: false }); renderMemory(); } catch (err) { toast(err.message, "error"); }
+        } }, "Hide")));
+    fillPop(pop, memParts());
+    H.popover($("#memory"), pop, { align: "right", above: true, width: 320 });
+  }
+
   function openContextInfo() {
     if (!S.session) return;
     const used = S.session.context_tokens || 0;
@@ -812,49 +899,109 @@
     else if (cmd === "/stop") stop();
   }
 
-  // ---------------------------------------------------------------- images
+  // ---------------------------------------------------------------- attachments
+  // Images go to the model's image reader; any other file goes in as text (see files.py
+  // on the server). Files can be pasted, picked with +, or dropped anywhere on the chat.
   const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-  S.pending = [];               // images waiting for the next message: {file, url}
+  const MAX_ATTACH = 10, MAX_IMAGES = 4;
+  S.pending = [];               // for the next message: {kind: image|file|path, file, url, name, size, path}
 
-  function addImages(files) {
-    let skipped = 0;
+  function addFiles(files) {
     for (const f of files) {
-      if (!IMAGE_TYPES.includes(f.type)) { skipped++; continue; }
-      if (f.size > 20e6) { toast(`${f.name || "Image"} is larger than 20 MB`, "error"); continue; }
-      if (S.pending.length >= 4) { toast("Up to 4 images per message", "error"); break; }
-      S.pending.push({ file: f, url: URL.createObjectURL(f), name: f.name || "pasted image" });
+      const image = IMAGE_TYPES.includes(f.type);
+      if (S.pending.length >= MAX_ATTACH) { toast(`Up to ${MAX_ATTACH} attachments per message`, "error"); break; }
+      if (image && S.pending.filter((p) => p.kind === "image").length >= MAX_IMAGES) { toast(`Up to ${MAX_IMAGES} images per message`, "error"); continue; }
+      if (f.size > (image ? 20e6 : 50e6)) { toast(`${f.name || "The file"} is larger than ${image ? 20 : 50} MB`, "error"); continue; }
+      if (!f.size) { toast(`${f.name || "The file"} is empty`, "error"); continue; }
+      S.pending.push(image ? { kind: "image", file: f, url: URL.createObjectURL(f), name: f.name || "pasted image" }
+        : { kind: "file", file: f, name: f.name || "file", size: f.size });
     }
-    if (skipped) toast("Only PNG, JPEG, GIF and WebP images can be attached", "error");
     renderAttachments();
-    if (S.engine && S.engine.vision === false && S.pending.length) {
+    if (S.engine && S.engine.vision === false && S.pending.some((p) => p.kind === "image")) {
       toast("This model cannot look at images; they will be mentioned to it by name only.");
     }
   }
-  H.addImages = addImages;
+  H.addFiles = addFiles;
+  H.addImages = addFiles;
+
+  // Files given by path (dropped from VS Code's explorer): inside the chat's project they
+  // become mentions, files elsewhere are attached by the server.
+  function addPaths(paths) {
+    const root = ((S.session && S.session.workspace) || CFG.workspace || "").replace(/\/+$/, "");
+    for (const p of paths) {
+      if (root && (p === root || p.startsWith(root + "/"))) { H.mention(p.slice(root.length + 1) || "."); continue; }
+      if (S.pending.length >= MAX_ATTACH) { toast(`Up to ${MAX_ATTACH} attachments per message`, "error"); break; }
+      S.pending.push({ kind: "path", path: p, name: p.split("/").pop() || p });
+    }
+    renderAttachments();
+  }
 
   function renderAttachments() {
     const box = $("#attachments");
     box.textContent = "";
     box.classList.toggle("show", S.pending.length > 0);
-    S.pending.forEach((p, i) => box.append(h("div", { class: "att", title: p.name },
-      h("img", { src: p.url, alt: p.name }),
-      h("button", { class: "att-x", type: "button", title: "Remove", "aria-label": "Remove image",
-        onclick: () => { URL.revokeObjectURL(p.url); S.pending.splice(i, 1); renderAttachments(); renderRun(); } }, icon("x")))));
+    S.pending.forEach((p, i) => {
+      const remove = h("button", { class: "att-x", type: "button", title: "Remove", "aria-label": `Remove ${p.name}`,
+        onclick: () => { if (p.url) URL.revokeObjectURL(p.url); S.pending.splice(i, 1); renderAttachments(); } }, icon("x"));
+      box.append(p.kind === "image"
+        ? h("div", { class: "att", title: p.name }, h("img", { src: p.url, alt: p.name }), remove)
+        : h("div", { class: "att file", title: p.path || p.name },
+          h("span", { class: "af-icon", html: H.fileIcon ? H.fileIcon(p.name) : icon("file") }),
+          h("span", { class: "af-text" }, h("span", { class: "af-name" }, p.name),
+            h("span", { class: "af-size" }, p.size != null ? H.fmtBytes(p.size) : "From this computer")),
+          remove));
+    });
     renderRun();
   }
 
   async function uploadPending() {
     const ids = [];
     for (const p of S.pending) {
+      if (p.kind === "path") {
+        ids.push((await api("POST", `/api/sessions/${S.sid}/attachments/path`, { path: p.path })).id);
+        continue;
+      }
       const res = await fetch(`${CFG.api}/api/sessions/${S.sid}/attachments`, {
         method: "POST", body: p.file,
-        headers: Object.assign({ "Content-Type": p.file.type, "X-Filename": encodeURIComponent(p.name).slice(0, 200) }, H.auth),
+        headers: Object.assign({ "Content-Type": p.file.type || "application/octet-stream", "X-Filename": encodeURIComponent(p.name).slice(0, 200) }, H.auth),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+      if (!res.ok) throw new Error(`${p.name}: ${data.error || `upload failed (${res.status})`}`);
       ids.push(data.id);
     }
     return ids;
+  }
+
+  // ---- dropping files anywhere on the chat
+  const DRAG_TYPES = ["Files", "text/uri-list", "application/vnd.code.uri-list", "text/x-kopernikus-path"];
+  const dragsFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].some((t) => DRAG_TYPES.includes(t));
+
+  function droppedPaths(dt) {
+    const raw = dt.getData("application/vnd.code.uri-list") || dt.getData("text/uri-list") || "";
+    return raw.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.startsWith("file://")).map((u) => {
+      try { return decodeURIComponent(new URL(u).pathname); } catch { return null; }
+    }).filter(Boolean);
+  }
+
+  function onDrop(e) {
+    const dt = e.dataTransfer;
+    const own = dt.getData("text/x-kopernikus-path");      // a row from the file explorer
+    if (own) {
+      try { const [rel, dir] = JSON.parse(own); H.mention(rel, dir); } catch { /* not ours */ }
+      return;
+    }
+    const items = [...(dt.items || [])].filter((it) => it.kind === "file");
+    const entries = items.map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null));
+    const files = [...dt.files];
+    const folders = files.filter((f, i) => entries[i] && entries[i].isDirectory);
+    if (folders.length) toast("Folders cannot be attached. Drop the files inside, or mention the folder from the file explorer.", "error");
+    const plain = files.filter((f) => !folders.includes(f));
+    if (plain.length) addFiles(plain);
+    else if (!files.length) {
+      const paths = droppedPaths(dt);
+      if (paths.length) addPaths(paths);
+    }
+    input().focus();
   }
 
   async function submit(textArg, forceMode) {
@@ -874,7 +1021,7 @@
       const attachments = withImages ? await uploadPending() : [];
       if (typeof textArg !== "string") {
         t.value = ""; autosize();
-        if (withImages) { S.pending.forEach((p) => URL.revokeObjectURL(p.url)); S.pending = []; renderAttachments(); }
+        if (withImages) { S.pending.forEach((p) => p.url && URL.revokeObjectURL(p.url)); S.pending = []; renderAttachments(); }
       }
       S.stick = true;
       await api("POST", `/api/sessions/${S.sid}/messages`, { text, mode, attachments });
@@ -940,7 +1087,13 @@
         S.run && S.run.phase === "queued" ? "Queued: waiting for another agent to finish…" : "Starting…"));
       return;
     }
-    const mark = h("div", { class: "w-mark", html: H.mascot(56, S.online ? "idle" : "sleep") });
+    let mark;
+    if (S.online && H.playful()) {          // he waves, hops or dances when poked; five pokes call his dragon
+      const wiz = H.wizard({ mode: "idle", scale: 3.5, stars: true });
+      wiz.el.addEventListener("click", () => H.fun.poke(wiz));
+      mark = h("div", { class: "w-mark" }, wiz.el);
+      w.append(H.sky());
+    } else mark = h("div", { class: "w-mark", html: H.mascot(56, S.online ? "idle" : "sleep") });
     if (!S.online) {
       w.append(mark, h("h2", {}, "Kopernikus is asleep"),
         h("p", {}, "The background service is not reachable. Start it in a terminal with “kop serve”, or run the installer again."),
@@ -953,6 +1106,7 @@
     if (ws) {
       w.append(mark, h("h2", {}, "What should we work on?"),
         h("p", {}, "In ", h("b", {}, H.base(ws)), ` · runs locally with ${model}`));
+      if (H.playful() && H.funDay() === "birthday") w.append(h("p", { class: "w-fun" }, "Happy birthday, Nicolaus Copernicus! Born on 19 February 1473."));
       if (banner) w.append(banner);
       const cards = h("div", { class: "cards two" });
       for (const [title, text] of SUGGESTIONS) {
@@ -1035,21 +1189,19 @@
     });
     $("#mode").addEventListener("click", openModeMenu);
     $("#attach").addEventListener("click", () => $("#file-input").click());
-    $("#file-input").addEventListener("change", (e) => { addImages([...e.target.files]); e.target.value = ""; input().focus(); });
+    $("#file-input").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; input().focus(); });
     input().addEventListener("paste", (e) => {
-      const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => f.type.startsWith("image/"));
-      if (files.length) { e.preventDefault(); addImages(files); }
+      const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+      if (files.length) { e.preventDefault(); addFiles(files); }
     });
-    const composer = $("#composer");
-    composer.addEventListener("dragover", (e) => {
-      if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); composer.classList.add("drop"); }
-    });
-    composer.addEventListener("dragleave", () => composer.classList.remove("drop"));
-    composer.addEventListener("drop", (e) => {
-      composer.classList.remove("drop");
-      const files = [...e.dataTransfer.files];
-      if (files.length) { e.preventDefault(); addImages(files); }
-    });
+    const view = $("#view-chat");
+    let depth = 0;
+    const endDrag = () => { depth = 0; view.classList.remove("dropping"); };
+    view.addEventListener("dragenter", (e) => { if (!dragsFiles(e)) return; e.preventDefault(); depth++; view.classList.add("dropping"); });
+    view.addEventListener("dragover", (e) => { if (!dragsFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+    view.addEventListener("dragleave", (e) => { if (!dragsFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) view.classList.remove("dropping"); });
+    view.addEventListener("drop", (e) => { if (!dragsFiles(e)) return; e.preventDefault(); endDrag(); onDrop(e); });
+    window.addEventListener("dragend", endDrag);
     // The user is about to type: have the model ready by the time they send.
     let warmed = 0;
     input().addEventListener("focus", () => {
@@ -1058,6 +1210,7 @@
       api("POST", "/api/warm").then((r) => { if (r.engine) { S.engine = r.engine; H.renderModelChip && H.renderModelChip(); } }).catch(() => {});
     });
     $("#context").addEventListener("click", openContextInfo);
+    $("#memory").addEventListener("click", openMemoryInfo);
     $("#session-title").addEventListener("dblclick", startRename);
     $("#scroller").addEventListener("scroll", onScroll, { passive: true });
     $("#jump").addEventListener("click", () => { S.stick = true; scrollToBottom(true); });

@@ -11,7 +11,7 @@ from pathlib import Path
 from kopernikus import agent as agent_mod
 from kopernikus import compaction, config, explorer, gitops
 from kopernikus.agents import AgentStore, is_due, next_run
-from kopernikus.engine import NeedsCompaction
+from kopernikus.engine import NeedsCompaction, cut_repeats, loop_period
 
 
 def call(name, **params):
@@ -54,8 +54,11 @@ class FakeEngine:
         else:
             raw = self.script.pop(0) if self.script else "Done."
             raw = raw(messages) if callable(raw) else raw
+        finish = "stop"
+        if isinstance(raw, tuple):        # (text, finish reason)
+            raw, finish = raw
         on_text(raw)
-        return {"text": raw, "finish_reason": "stop", "stopped": should_stop(),
+        return {"text": raw, "finish_reason": finish, "stopped": should_stop(),
                 "stats": {"prompt_tokens": n, "cached_tokens": 0, "new_tokens": n, "prefill_s": 0,
                           "ttft_s": 0, "gen_tokens": len(raw) // 4, "gen_tps": 30.0,
                           "context_tokens": n + len(raw) // 4, "context_limit": 0}}
@@ -767,7 +770,7 @@ class SpeedFeaturesTest(HubCase):
     def test_tidying_gives_way_to_the_user(self):
         hub = self.hub([call("read_file", path="big.txt"), "Read it.", "Next answer."],
                        max_context=8192, tidy_delay=0.3)
-        (self.ws / "big.txt").write_text("\n".join("z" * 70 + str(i) for i in range(300)))
+        (self.ws / "big.txt").write_text("\n".join("z" * 70 + str(i) for i in range(260)))
         s = hub.create(str(self.ws))
         s.settings["approval"] = "all"
         hub.send(s.id, "read big.txt")
@@ -819,8 +822,9 @@ class AttachmentTest(HubCase):
         s = hub.create(str(self.ws))
         with self.assertRaises(ValueError):
             hub.save_attachment(s.id, b"not an image", "image/png")
+        self.assertEqual(hub.save_attachment(s.id, PNG, "application/pdf", "x.pdf")["kind"], "file")
         with self.assertRaises(ValueError):
-            hub.save_attachment(s.id, PNG, "application/pdf")
+            hub.save_attachment(s.id, b"", "text/plain", "empty.txt")
         a = hub.save_attachment(s.id, PNG, "image/png")
         hub.send(s.id, "", attachments=[a["id"]])
         self.wait_idle(hub, s.id)
@@ -829,3 +833,71 @@ class AttachmentTest(HubCase):
             hub.attachment_path(s.id, "../../etc")
         hub.delete(s.id)
         self.assertFalse((config.ATTACH_DIR / s.id).exists())
+
+
+class LoopGuardTest(HubCase):
+    def test_a_reply_that_repeats_itself_is_noticed(self):
+        para = "I will check the file again to be sure that the value is right. "
+        looping = "Let me look at the code first.\n" + para * 60
+        p = loop_period(looping)
+        self.assertEqual(p, len(para))
+        self.assertEqual(cut_repeats(looping, p), "Let me look at the code first.\n" + para)
+
+    def test_ordinary_text_is_not_a_loop(self):
+        lines = "".join(f"- step {i}: run the tests for module {i % 7} and read the output\n"
+                        for i in range(80))
+        table = "| a | b |\n|---|---|\n" + "".join(f"| {i} | {i * i} |\n" for i in range(200))
+        for text in (lines, table, "short " * 10):
+            self.assertEqual(loop_period(text), 0)
+
+    def test_the_hub_stops_a_looping_reply_and_runs_no_tools(self):
+        loop = "Thinking about it. " * 200
+        hub = self.hub([(loop + call("list_dir", path="."), "repetition")])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "look")
+        self.wait_idle(hub, s.id)
+        self.assertEqual([it["type"] for it in s.items], ["user", "assistant", "notice"])
+        self.assertIn("kept repeating itself", self.texts(s, "notice")[0])
+        self.assertEqual(s.items[0]["outcome"], "stopped")
+        self.assertEqual(len(self.engine.calls), 1)
+
+    def test_the_same_tool_call_is_skipped_the_third_time(self):
+        same = call("read_file", path="app.py")
+        hub = self.hub([same, same, same, "Done reading."])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "read app.py")
+        self.wait_idle(hub, s.id)
+        tools = [it for it in s.items if it["type"] == "tool"]
+        self.assertEqual([t["status"] for t in tools], ["done", "done", "denied"])
+        results = [m["content"] for m in s.messages if m["role"] == "tool"]
+        self.assertEqual(results[2], agent_mod.REPEAT_NOTE)
+        self.assertEqual(self.texts(s, "assistant")[-1], "Done reading.")
+
+    def test_a_changed_result_is_not_a_repeat(self):
+        same = call("read_file", path="app.py")
+        def edit_then(raw):
+            def step(messages):
+                (self.ws / "app.py").write_text(f"# {len(messages)}\n")
+                return raw
+            return step
+        hub = self.hub([edit_then(same), edit_then(same), edit_then(same), "Done."])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "watch app.py")
+        self.wait_idle(hub, s.id)
+        tools = [it for it in s.items if it["type"] == "tool"]
+        self.assertEqual([t["status"] for t in tools], ["done", "done", "done"])
+
+    def test_a_model_that_keeps_repeating_a_call_is_stopped(self):
+        same = call("list_dir", path=".")
+        hub = self.hub([same] * 10)
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "list")
+        self.wait_idle(hub, s.id)
+        tools = [it for it in s.items if it["type"] == "tool"]
+        self.assertEqual(len(tools), 2 + agent_mod.MAX_REPEATS)
+        self.assertIn("same tool call", self.texts(s, "notice")[-1])
+        self.assertEqual(s.items[0]["outcome"], "stopped")

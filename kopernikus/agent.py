@@ -11,9 +11,9 @@ session is working wait in its queue. "Send now" (steering) delivers a queued me
 at the next step boundary without stopping the run; otherwise the queue is sent one
 by one after the run finishes.
 """
+import hashlib
 import json
 import logging
-import os
 import re
 import platform
 import threading
@@ -22,10 +22,10 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import compaction, config, gitops, platform_util, policy
+from . import compaction, config, files, gitops, platform_util, policy, store
 from .agents import AgentStore, is_due
 from .engine import BACKGROUND, Cancelled, ContextFull, NeedsCompaction
-from .streamparse import StreamSplitter, parse_tool_calls, split_output
+from . import dialects
 from .tools import EDITS, TOOLS, ToolResult, Workspace, preview_edit, run_tool
 
 log = logging.getLogger("kopernikus.agent")
@@ -44,7 +44,17 @@ Answer:
 Give this chat a short title: 2 to 6 words that name what the user wanted, starting with a verb or a noun (for example "Add a dark mode toggle" or "Parser error handling"). Write the title in the same language as the request. Reply with the title only, without quotes or a full stop."""
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 MAX_IMAGE_BYTES = 20_000_000
+MAX_FILE_BYTES = 50_000_000
 MAX_IMAGES = 4             # per message
+MAX_ATTACHMENTS = 10       # images and files per message
+
+# A small model sometimes asks for the same tool call again and again. The third time a
+# call would return what it returned twice already, it is skipped with this note; after
+# a few skips the turn ends.
+REPEAT_NOTE = ("Skipped: you already made this exact call twice and got the same result "
+               "both times. Do not repeat it. Use the result you have, or try something "
+               "different.")
+MAX_REPEATS = 3
 
 # The system prompt is the same for every chat, so the engine processes it once and
 # shares it (see engine.py). Everything specific to a chat goes into the first message.
@@ -60,6 +70,7 @@ How you work:
 - Never run destructive commands (deleting files, git reset --hard, force-push) unless the user explicitly asks for it. Some commands always need the user's approval; if one is declined, find another way or ask.
 - Use git for version control only when the user asks for it (commits, branches).
 - Do not announce what you are going to do; do it. When you are done, give a short summary of what you did. Do not repeat file contents the user already sees in the tool output.
+- Format answers in Markdown. Code blocks and diffs show only the code, never the line numbers from read_file.
 - Answer in the language the user writes in. Be concise."""
 
 ENVIRONMENT = """<environment>
@@ -120,6 +131,32 @@ def _now() -> float:
     return round(time.time(), 3)
 
 
+def _sniff_image(data: bytes) -> str | None:
+    """The image type of `data` by its first bytes (for uploads without a type)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"GIF8":
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _file_ext(name: str) -> str:
+    ext = Path(name or "").suffix.lower().lstrip(".")
+    return ext if ext.isalnum() and len(ext) <= 10 and ext != "name" else "bin"
+
+
+def _size(n: int) -> str:
+    return f"{n} bytes" if n < 1000 else f"{n / 1e3:.1f} KB" if n < 1e6 else f"{n / 1e6:.1f} MB"
+
+
+def _attachment_ids(entry: dict) -> list:
+    return [i["id"] for i in (entry.get("images") or []) + (entry.get("files") or [])]
+
+
 def _top_level(root: Path) -> str:
     try:
         entries = sorted(root.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
@@ -170,6 +207,7 @@ class Session:
         self._dir = config.SESSIONS_DIR  # fixed at creation, so a late save never moves
         self._version = 0                # serialized state counter, so writes stay in order
         self._written = 0
+        self._converted = False          # an old plain-JSON file was removed (see store.py)
         self.deleted = False
 
     @classmethod
@@ -194,7 +232,7 @@ class Session:
 
     @property
     def path(self) -> Path:
-        return self._dir / f"{self.id}.json"
+        return self._dir / f"{self.id}{store.SUFFIX}"
 
     def to_json(self) -> dict:
         return {k: getattr(self, k) for k in self.FIELDS}
@@ -206,20 +244,21 @@ class Session:
                 "status": self.status, "queued": len(self.queue), "compactions": self.compactions,
                 "started": self.started, "finished": self.finished}
 
-    def save(self, data: str | None = None, version: int | None = None):
-        """Write the session file. Pass `data` (and its `version`) when it was serialized
-        under a lock; an older state never overwrites a newer one."""
+    def save(self, data: bytes | None = None, version: int | None = None):
+        """Write the session file (see store.py). Pass `data` (and its `version`) when it
+        was serialized under a lock; an older state never overwrites a newer one."""
         if data is None:
-            data = json.dumps(self.to_json(), ensure_ascii=False)
+            data = store.dump(self.meta(), self.to_json())
         with self._write_lock:
             if self.deleted or (version is not None and version < self._written):
                 return
             if version is not None:
                 self._written = version
             self._dir.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(f".{threading.get_ident()}.tmp")
-            tmp.write_text(data)
-            os.replace(tmp, self.path)
+            store.write(self.path, data)
+            if not self._converted:      # written by an older Kopernikus: now converted
+                (self._dir / f"{self.id}{store.LEGACY}").unlink(missing_ok=True)
+                self._converted = True
 
     def recover(self):
         """After a restart, nothing is running any more."""
@@ -260,8 +299,16 @@ class Run:
         self.turn = None          # the user item that started the current turn
         self.fresh = True         # the next step is the first one after a user message
         self.state = {"state": "running", "phase": "start"}
+        self.calls = []           # (call, digest of its result) of the last tool calls that ran
+        self.repeats = 0          # calls skipped as repeats
         self._cond = threading.Condition()
         self._decisions = {}
+
+    def repeated(self, call: str) -> bool:
+        """True when `call` gave the same result the last two times it ran (among the
+        last few calls), so running it once more would only repeat that."""
+        seen = [r for c, r in self.calls if c == call]
+        return len(seen) >= 2 and seen[-1] == seen[-2]
 
     def request_stop(self):
         with self._cond:
@@ -291,24 +338,58 @@ class Hub:
         self._tidying: set = set()                    # chats being compacted in the background
         self._titled: set = set()                     # chats the model has named (or tried to)
         self._last_notice = 0.0
+        self._metas: dict = {}                        # chat id -> (file stamp, its list line)
 
     # ------------------------------------------------------------------ sessions
 
     def list_sessions(self) -> list:
         config.SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
         out = []
-        for p in config.SESSIONS_DIR.glob("*.json"):
-            sid = p.stem
-            try:
-                s = self.get(sid)
-            except NotFound:
+        for sid, p in store.chat_files(config.SESSIONS_DIR).items():
+            m = self._meta_of(sid, p)
+            if m is None:
                 continue
-            m = s.meta()
             run = self._runs.get(sid)
             m["running"] = run is not None
             m["phase"] = run.state.get("phase") if run else None
             out.append(m)
-        return sorted(out, key=lambda m: m["updated"], reverse=True)
+        return sorted(out, key=lambda m: m["updated"] or 0, reverse=True)
+
+    def _meta_of(self, sid: str, p: Path) -> dict | None:
+        """A chat's line in the list, without loading the chat if it is not open."""
+        s = self._sessions.get(sid)
+        if s is None and p.name.endswith(store.LEGACY):
+            try:                          # written by an older Kopernikus: convert it now
+                s = self.get(sid)
+                s.save()
+                p = s.path
+            except (NotFound, *store.ERRORS):
+                return None
+        try:
+            st = p.stat()
+        except OSError:
+            if s is None:
+                return None
+            st = None
+        hit = None
+        if st is not None:
+            stamp = (st.st_mtime_ns, st.st_size)
+            hit = self._metas.get(sid)
+            if hit is None or hit[0] != stamp:
+                try:
+                    hit = (stamp, store.read_meta(p))
+                except store.ERRORS as e:
+                    log.warning("cannot read chat %s: %s", p.name, e)
+                    if s is None:
+                        return None
+                    hit = None
+                else:
+                    self._metas[sid] = hit
+        m = dict(hit[1]) if hit else {}
+        if s is not None:
+            m.update(s.meta())            # an open chat: its state right now
+        m["bytes"] = st.st_size if st else 0
+        return m
 
     def workspaces(self) -> list:
         seen = []
@@ -325,12 +406,17 @@ class Hub:
             s = self._sessions.get(sid)
             if s is not None:
                 return s
-            p = config.SESSIONS_DIR / f"{sid}.json"
-            if not sid.isalnum() or not p.exists():
+            if not sid.isalnum():
                 raise NotFound(sid)
+            p = config.SESSIONS_DIR / f"{sid}{store.SUFFIX}"
+            if not p.exists():
+                p = config.SESSIONS_DIR / f"{sid}{store.LEGACY}"
+                if not p.exists():
+                    raise NotFound(sid)
             try:
-                s = Session(json.loads(p.read_text()))
-            except (OSError, ValueError) as e:
+                s = Session(store.read(p))
+            except store.ERRORS as e:
+                log.warning("cannot read chat %s: %s", p.name, e)
                 raise NotFound(sid) from e
             s.recover()
             self._sessions[sid] = s
@@ -378,59 +464,90 @@ class Hub:
             self._sessions.pop(sid, None)
         with s._write_lock:
             s.path.unlink(missing_ok=True)
+            (s._dir / f"{sid}{store.LEGACY}").unlink(missing_ok=True)
+        self._metas.pop(sid, None)
         self.engine.drop_session(sid)
         self.engine.drop_session(f"{sid}~tidy")
         folder = config.ATTACH_DIR / sid
-        if folder.is_dir():
+        try:                            # the chat is gone already; its files go as well as they can
             for f in folder.iterdir():
-                f.unlink(missing_ok=True)
+                if f.is_file() or f.is_symlink():
+                    f.unlink(missing_ok=True)
             folder.rmdir()
+        except OSError:
+            if folder.is_dir():
+                log.warning("could not remove all attachments of %s", sid)
 
     # ------------------------------------------------------------------ attachments
 
     def save_attachment(self, sid: str, data: bytes, mime: str, name: str = "") -> dict:
-        """Keep an image the user pasted or dropped, for the next message."""
+        """Keep an image or a file the user pasted or dropped, for the next message.
+        Images are looked at by the model's image reader; files go in as text (files.py)."""
         self.get(sid)
         mime = (mime or "").split(";")[0].strip().lower()
-        if mime not in IMAGE_TYPES:
-            raise ValueError("Only PNG, JPEG, GIF and WebP images can be attached")
         if not data:
-            raise ValueError("The image is empty")
-        if len(data) > MAX_IMAGE_BYTES:
-            raise ValueError("The image is larger than 20 MB")
-        magic = {"png": data[:8] == b"\x89PNG\r\n\x1a\n", "jpg": data[:3] == b"\xff\xd8\xff",
-                 "gif": data[:4] == b"GIF8", "webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP"}
-        ext = IMAGE_TYPES[mime]
-        if not magic[ext]:
-            raise ValueError("The file is not a valid image")
+            raise ValueError("The file is empty")
+        ext = IMAGE_TYPES.get(mime)
+        if mime in ("", "application/octet-stream"):          # no type given: look at the bytes
+            ext = IMAGE_TYPES.get(_sniff_image(data) or "")
+        if ext is not None:
+            magic = {"png": data[:8] == b"\x89PNG\r\n\x1a\n", "jpg": data[:3] == b"\xff\xd8\xff",
+                     "gif": data[:4] == b"GIF8", "webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP"}
+            if not magic[ext]:
+                raise ValueError("The file is not a valid image")
+            if len(data) > MAX_IMAGE_BYTES:
+                raise ValueError("The image is larger than 20 MB")
+            kind, default = "image", f"image.{ext}"
+        else:
+            if len(data) > MAX_FILE_BYTES:
+                raise ValueError("The file is larger than 50 MB")
+            ext = _file_ext(name)
+            kind, default = "file", f"file.{ext}"
         aid = uuid.uuid4().hex[:12]
         folder = config.ATTACH_DIR / sid
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{aid}.{ext}").write_bytes(data)
-        name = (Path(name).name if name else f"image.{ext}")[:120]
+        name = (Path(name).name if name else default)[:120]
         (folder / f"{aid}.name").write_text(name, encoding="utf-8")    # shown with the message
-        return {"id": aid, "name": name, "mime": mime, "size": len(data),
+        return {"id": aid, "name": name, "mime": mime, "size": len(data), "kind": kind,
                 "url": f"/api/sessions/{sid}/attachments/{aid}"}
+
+    def attach_path(self, sid: str, path: str) -> dict:
+        """Attach a file on this computer by its path (dropped from VS Code's explorer or
+        given in the terminal)."""
+        p = Path(path or "").expanduser()
+        if not p.is_absolute() or not p.is_file():
+            raise ValueError(f"Not a file: {path}")
+        if p.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("The file is larger than 50 MB")
+        import mimetypes
+        mime = mimetypes.guess_type(p.name)[0] or ""
+        return self.save_attachment(sid, p.read_bytes(), mime, p.name)
 
     def attachment_path(self, sid: str, aid: str) -> Path:
         if not sid.isalnum() or not aid.isalnum():
             raise NotFound(aid)
-        for ext in IMAGE_TYPES.values():
-            p = config.ATTACH_DIR / sid / f"{aid}.{ext}"
-            if p.exists():
+        for p in (config.ATTACH_DIR / sid).glob(f"{aid}.*"):
+            if p.suffix != ".name" and p.is_file():
                 return p
         raise NotFound(aid)
 
-    def _images(self, sid: str, ids) -> list:
-        out = []
-        for aid in list(ids or [])[:MAX_IMAGES]:
+    def _attachments(self, sid: str, ids) -> tuple:
+        """(images, files) for attachment ids from save_attachment."""
+        images, attached = [], []
+        for aid in list(ids or [])[:MAX_ATTACHMENTS]:
             p = self.attachment_path(sid, str(aid))
             try:
                 name = p.with_suffix(".name").read_text(encoding="utf-8")[:120] or p.name
             except (OSError, UnicodeDecodeError):
                 name = p.name
-            out.append({"id": p.stem, "name": name, "url": f"/api/sessions/{sid}/attachments/{p.stem}"})
-        return out
+            entry = {"id": p.stem, "name": name, "url": f"/api/sessions/{sid}/attachments/{p.stem}"}
+            if p.suffix[1:] in IMAGE_TYPES.values() and len(images) < MAX_IMAGES:
+                images.append(entry)
+            else:
+                entry["size"] = p.stat().st_size
+                attached.append(entry)
+        return images, attached
 
     def channel(self, sid: str) -> Channel:
         with self._lock:
@@ -439,7 +556,7 @@ class Hub:
     def _save(self, s: Session):
         ch = self.channel(s.id)
         with ch.cond:
-            data = json.dumps(s.to_json(), ensure_ascii=False)
+            data = store.dump(s.meta(), s.to_json())
             s._version += 1
             version = s._version
         s.save(data, version)
@@ -467,8 +584,8 @@ class Hub:
         """Start a run, or queue the message if one is running. mode: auto | queue | steer.
         attachments: ids from save_attachment."""
         text = (text or "").strip()
-        images = self._images(sid, attachments)
-        if not text and not images:
+        images, attached = self._attachments(sid, attachments)
+        if not text and not images and not attached:
             raise ValueError("Empty message")
         s = self.get(sid)
         ch = self.channel(sid)
@@ -482,10 +599,12 @@ class Hub:
                           "steer": mode == "steer"}
                 if images:
                     queued["images"] = images
+                if attached:
+                    queued["files"] = attached
                 with ch.cond:
                     s.queue.append(queued)
         if queued is None:
-            self._spawn(s, run, text, images)
+            self._spawn(s, run, text, images, attached)
             return {"started": True}
         self._publish_queue(s)
         self._save(s)
@@ -509,7 +628,7 @@ class Hub:
         self._publish_queue(s)
         self._save(s)
         if action == "send" and not running:
-            return self.send(sid, item["text"], attachments=[i["id"] for i in item.get("images", [])])
+            return self.send(sid, item["text"], attachments=_attachment_ids(item))
         return {"ok": True}
 
     def stop(self, sid: str):
@@ -660,8 +779,8 @@ class Hub:
 
     # ------------------------------------------------------------------ agent loop
 
-    def _spawn(self, s: Session, run: Run, text: str, images=None):
-        threading.Thread(target=self._run, args=(s, run, text, images), daemon=True,
+    def _spawn(self, s: Session, run: Run, text: str, images=None, attached=None):
+        threading.Thread(target=self._run, args=(s, run, text, images, attached), daemon=True,
                          name=f"run-{s.id}").start()
 
     def _wait_for_agent_slot(self, s: Session, run: Run) -> bool:
@@ -671,7 +790,7 @@ class Hub:
                 return False
         return True
 
-    def _run(self, s: Session, run: Run, text: str, images=None):
+    def _run(self, s: Session, run: Run, text: str, images=None, attached=None):
         agent = s.kind == "agent"
         outcome, slot = "done", False
         try:
@@ -684,8 +803,10 @@ class Hub:
             user = {"type": "user", "text": text, "time": _now()}
             if images:
                 user["images"] = images
+            if attached:
+                user["files"] = attached
             run.turn = self._add(s, user)
-            s.messages.append(s.user_message(self._with_images(s, run, text, images)))
+            s.messages.append(s.user_message(self._with_attachments(s, run, text, images, attached)))
             run.fresh = True
             if s.title == NEW_TITLE:
                 s.title = first_line_title(text)
@@ -750,11 +871,40 @@ class Hub:
                 self._agent_finished(s)
             if nxt:
                 try:
-                    self.send(s.id, nxt["text"], attachments=[i["id"] for i in nxt.get("images", [])])
+                    self.send(s.id, nxt["text"], attachments=_attachment_ids(nxt))
                 except Exception:  # noqa: BLE001
                     log.exception("could not send queued message")
             elif not agent and outcome in ("done", "declined", "stopped", "limit"):
                 self._after_turn(s, tidy=outcome == "done")
+
+    def _with_attachments(self, s: Session, run, text: str, images, attached) -> str:
+        """The model's text for a message: images described, files as text (files.py)."""
+        text = self._with_images(s, run, text, images)
+        if not attached:
+            return text
+        if run is not None:
+            self._set_run(s, run, state="running", phase="files", of=len(attached))
+        blocks = []
+        for f in attached:
+            name = str(f.get("name") or "file").replace('"', "'")
+            try:
+                p = self.attachment_path(s.id, f["id"])
+            except NotFound:
+                blocks.append(f'<file name="{name}">\n[The file is no longer available.]\n</file>')
+                continue
+            content, kind = files.extract(p, name)
+            head = f'<file name="{name}" path="{p}" size="{_size(p.stat().st_size)}">'
+            if content is None:
+                content = (f"[A {kind} file whose content cannot be shown as text. Inspect it from "
+                           "its path with your tools if you need to.]" if kind == "text" else
+                           f"[{kind[0].upper() + kind[1:]}: its content cannot be shown as text. "
+                           "Inspect it from its path with your tools if you need to.]")
+            elif kind != "text":
+                content = f"[{kind[0].upper() + kind[1:]}, converted to text]\n{content}"
+            blocks.append(f"{head}\n{content}\n</file>")
+        intro = ("[The user attached files. Their content is below; each one can also be read "
+                 "from its path with your tools.]")
+        return "\n\n".join([text or "(see the attached files)", intro] + blocks)
 
     def _with_images(self, s: Session, run, text: str, images) -> str:
         """The model's text for a message with images: each image is described first
@@ -801,11 +951,14 @@ class Hub:
             user = {"type": "user", "text": q["text"], "time": _now(), "steered": True}
             if q.get("images"):
                 user["images"] = q["images"]
+            if q.get("files"):
+                user["files"] = q["files"]
             item = self._add(s, user)
             if run is not None:
                 run.turn = item
                 run.fresh = True
-            s.messages.append(s.user_message(self._with_images(s, run, q["text"], q.get("images"))))
+            s.messages.append(s.user_message(
+                self._with_attachments(s, run, q["text"], q.get("images"), q.get("files"))))
         if steered:
             self._publish_queue(s)
             self._save(s)
@@ -826,7 +979,8 @@ class Hub:
                      "waiting" if self.engine.waiting_for(s.id) else "prefill")
             self._set_run(s, run, state="running", phase=phase)
             item = self._add(s, {"type": "assistant", "thinking": "", "text": "", "streaming": True})
-            splitter = StreamSplitter(thinking)
+            # made from the loaded model's dialect once text arrives (the model may load first)
+            splitter = [None]
             started = [False]
 
             def on_progress(done, total):
@@ -836,7 +990,10 @@ class Hub:
                 if not started[0]:
                     started[0] = True
                     self._set_run(s, run, state="running", phase="generate")
-                for kind, t in splitter.feed(piece):
+                if splitter[0] is None:
+                    splitter[0] = getattr(self.engine, "dialect", dialects.QWEN).splitter(
+                        getattr(self.engine, "opened", thinking))
+                for kind, t in splitter[0].feed(piece):
                     if kind != "tool":
                         self._delta(s, item, kind, t)
                     elif run.state.get("phase") != "tool_call":
@@ -869,8 +1026,12 @@ class Hub:
                 compacted = True
 
         raw = res["text"]
-        s.messages.append({"role": "assistant", "content": raw})
-        parts = split_output(raw, thinking)
+        d = dialects.BY_NAME.get(res.get("dialect") or "qwen", dialects.QWEN)
+        step = {"role": "assistant", "content": raw}
+        if d is not dialects.QWEN:
+            step["dialect"] = d.name        # read in its own format when the chat goes back
+        s.messages.append(step)
+        parts = d.split(raw, res.get("opened", thinking))
         s.context_tokens = res["stats"]["context_tokens"]
         self._patch(s, item, thinking=parts["thinking"], text=parts["text"], streaming=None,
                     stats=res["stats"], stopped=True if res["stopped"] else None)
@@ -878,7 +1039,13 @@ class Hub:
             self._remove(s, item)
         if res["stopped"]:
             return False
-        calls = parse_tool_calls(parts["tool"])
+        if res["finish_reason"] == "repetition":
+            self._add(s, {"type": "notice", "level": "warn",
+                          "text": "The model kept repeating itself, so Kopernikus stopped this "
+                                  "reply. Send “continue” or put the request differently."})
+            run.outcome = "stopped"
+            return False
+        calls = d.parse(parts["tool"], TOOLS)
         if not calls:
             if res["finish_reason"] == "length":
                 self._add(s, {"type": "notice", "level": "warn",
@@ -888,11 +1055,18 @@ class Hub:
             self._tool(s, run, ws, call)
         s.updated = _now()
         self._save(s)
+        if run.repeats >= MAX_REPEATS and not run.outcome:
+            self._add(s, {"type": "notice", "level": "warn",
+                          "text": "The model kept making the same tool call, so Kopernikus "
+                                  "stopped this turn. Tell it what to do next."})
+            run.outcome = "stopped"
         return not run.stop
 
     def _tool(self, s: Session, run: Run, ws: Workspace, call: dict):
         name, args = call.get("name"), call.get("arguments") or {}
         item = self._add(s, {"type": "tool", "name": name or "?", "args": args, "status": "pending"})
+        key = json.dumps([name, args], sort_keys=True, default=str)
+        ran = False
         if run.stop:
             result = ToolResult("Skipped: the user stopped the run.", ok=False)
             self._patch(s, item, status="denied", detail="Stopped")
@@ -903,6 +1077,10 @@ class Hub:
             result = ToolResult(f"Error: {call['error']}. Use the documented tool call format.",
                                 ok=False)
             self._patch(s, item, status="error", detail=call["error"])
+        elif run.repeated(key):
+            run.repeats += 1
+            result = ToolResult(REPEAT_NOTE, ok=False)
+            self._patch(s, item, status="denied", detail="Skipped: the same call again")
         else:
             result = None
             d = policy.decide(name, args, s.settings.get("approval", "ask"), self.cfg, s.allowed,
@@ -920,6 +1098,10 @@ class Hub:
                 result = self._execute(s, run, ws, item, name, args, sandbox)
                 if result.display.get("sandbox_blocked") and not run.stop:
                     result = self._escalate(s, run, ws, item, name, args, sandbox, result)
+                ran = True
+        if ran:
+            digest = hashlib.sha1(str(result.content).encode()).hexdigest()
+            run.calls = run.calls[-7:] + [(key, digest)]
         s.messages.append({"role": "tool", "content": result.content, "tool": name, "args": args})
 
     def _ask(self, s: Session, run: Run, item: dict, reasons, allow_label, extra: dict) -> str:
@@ -1024,7 +1206,7 @@ class Hub:
                     lambda piece: None, should_stop)
                 if res["stopped"]:
                     raise Cancelled()
-                summary = compaction.clean_summary(res["text"])
+                summary = compaction.clean_summary(res)
             except (ContextFull, NeedsCompaction):
                 summary = ""             # still too large: a summary without the model
             if len(summary) < 200:
@@ -1119,7 +1301,7 @@ class Hub:
         if res.get("stopped"):
             self._titled.discard(s.id)      # try again after the next turn
             return
-        title = clean_title(split_output(res["text"], "</think>" in res["text"])["text"])
+        title = clean_title(dialects.split_result(res)["text"])
         ch = self.channel(s.id)
         with ch.cond:
             if not title or s.deleted or s.title != auto:

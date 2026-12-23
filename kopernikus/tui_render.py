@@ -51,6 +51,9 @@ EFFORT_INFO = {
 }
 
 SPINNER = ("◐", "◓", "◑", "◒")
+TWINKLE = ("·", "✧", "✦", "✶", "✦", "✧")      # the playful spinner: a twinkling star
+# The plain words that Kopernikus says in his own way when he is playful.
+FUN_KINDS = {"Thinking…": "think", "Writing…": "write", "Working…": "work"}
 
 
 @dataclass
@@ -210,38 +213,90 @@ class _Markdown(Markdown):
                     list_item_open=_Item)
 
 
-def split_blocks(text: str):
+_ITEM = re.compile(r"^\s*([-*+]|\d{1,9}[.)])\s")
+_FENCE = re.compile(r"^\s*(```+|~~~+)")
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def split_blocks(text: str, final: bool = False):
     """Split streamed markdown into finished blocks and the unfinished rest.
 
-    A block ends at a blank line outside a code fence, or right after a closing fence.
+    A block ends at a blank line outside a code fence, or right after a closing fence. A list
+    stays one block across blank lines while its items or their indented text go on, so a
+    blank line ends a list only once the next line shows it does not continue. A table
+    starts a block of its own. With final, the last block counts as finished too.
     Returns (blocks, consumed) where consumed is how many characters the blocks used."""
     blocks, cur, fence = [], [], None
     pos = consumed = 0
+    pending = None                             # where a blank line after the block ended
+    starts = []                                # where each line of cur starts
+
+    def close(at):
+        nonlocal cur, starts, consumed
+        if cur:
+            blocks.append("".join(cur).rstrip("\n") + "\n")
+        cur, starts, consumed = [], [], at
+
     for line in text.splitlines(keepends=True):
+        begin = pos
         pos += len(line)
         if not line.endswith("\n"):
+            pos = begin
             break                              # an unfinished line is never complete
         stripped = line.strip()
-        m = re.match(r"^\s{0,3}(```+|~~~+)", line)
+        m = _FENCE.match(line)
         if fence:
             cur.append(line)
+            starts.append(begin)
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not stripped.strip("`~"):
                 fence = None
-                blocks.append("".join(cur))
-                cur, consumed = [], pos
-            continue
-        if m:
-            fence = m.group(1)
-            cur.append(line)
+                if not (cur and _ITEM.match(cur[0])):
+                    close(pos)
             continue
         if not stripped:
-            if cur:
-                blocks.append("".join(cur))
-                cur = []
-            consumed = pos
+            if cur and pending is None:
+                pending = begin
+            elif not cur:
+                consumed = pos
             continue
+        if pending is not None:
+            goes_on = _ITEM.match(cur[0]) and (line[:1] in " \t" or _ITEM.match(line))
+            if goes_on:
+                cur.append("\n")
+                starts.append(pending)
+            else:
+                close(begin)
+            pending = None
+        if _TABLE_SEP.match(line) and len(cur) >= 2 and "|" in cur[-1] and "|" not in cur[-2]:
+            header, at = cur[-1], starts[-1]
+            cur, starts = cur[:-1], starts[:-1]
+            close(at)
+            cur, starts = [header], [at]
+        if m:
+            fence = m.group(1)
         cur.append(line)
+        starts.append(begin)
+    if cur and not fence and (final or (pending is not None and not _ITEM.match(cur[0]))):
+        close(pos)
     return [b for b in blocks if b.strip()], consumed
+
+
+def _prepare(text: str) -> str:
+    """Make what rich's markdown would drop readable: <br> in tables, task boxes, <url>."""
+    out, fence = [], None
+    for line in text.split("\n"):
+        m = _FENCE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and not line.strip().strip("`~"):
+                fence = None
+        elif m:
+            fence = m.group(1)
+        else:
+            line = re.sub(r"<br\s*/?>", " ", line, flags=re.I)
+            line = re.sub(r"^(\s*[-*+]\s+)\[([ xX])\]\s+", lambda k: k.group(1) + ("☐ " if k.group(2) == " " else "☑ "), line)
+            line = re.sub(r"<(https?://[^\s<>]+)>", r"\1", line)
+        out.append(line)
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------------- renderer
@@ -300,7 +355,7 @@ class Renderer:
     # -- transcript pieces
 
     def header(self, version: str, model: str, mode: str, folder: str, branch: str | None,
-               plain=False) -> str:
+               plain=False, day: str | None = None) -> str:
         p = self.p
         title = Text.assemble(("Kopernikus", f"bold {p['accent']}"), (f" {version}", p["dim"]))
         place = Text(tilde(folder), style=p["dim"])
@@ -314,7 +369,8 @@ class Renderer:
             star = Text("✦ ", style=p["gold"])
             out = [Text.assemble(star, lines[0])] + [Text.assemble("  ", ln) for ln in lines[1:]]
             return "\n" + self.render(*out) + "\n"
-        art = pixels(palette=mascot.PALETTE if self.look.dark else mascot.PALETTE_LIGHT)
+        sprite, pal = mascot.dressed(day, mascot.PALETTE if self.look.dark else mascot.PALETTE_LIGHT, light=not self.look.dark)
+        art = pixels(sprite, pal)
         pad = (len(art) - len(lines)) // 2
         info = [Text()] * pad + lines + [Text()] * (len(art) - len(lines) - pad)
         rows = []
@@ -322,12 +378,13 @@ class Renderer:
             rows.append(Text.assemble(" ", a, "   ", b))
         return "\n" + self.render(*rows) + "\n"
 
-    def user(self, text: str, steered=False, images=None) -> str:
+    def user(self, text: str, steered=False, images=None, files=None) -> str:
         p = self.p
         w = self.width - 1
         lines = (text or "").rstrip().split("\n") or [""]
-        if not (text or "").strip() and images:
-            lines = [f"[{len(images)} image{'s' if len(images) != 1 else ''}]"]
+        if not (text or "").strip() and (images or files):
+            n = len(images or []) + len(files or [])
+            lines = [f"[{n} attachment{'s' if n != 1 else ''}]"]
         out = []
         for i, line in enumerate(lines):
             lead = Text("› ", style=f"bold {p['accent']}") if i == 0 else Text("  ")
@@ -341,6 +398,11 @@ class Renderer:
             more = f" +{len(images) - 4}" if len(images) > 4 else ""
             out.append(Text(f"  ⎿ {len(images)} image{'s' if len(images) != 1 else ''} · {clip(names, w - 20)}{more}",
                             style=p["dim"]))
+        if files:
+            names = ", ".join(f.get("name") or "file" for f in files[:4])
+            more = f" +{len(files) - 4}" if len(files) > 4 else ""
+            out.append(Text(f"  ⎿ {len(files)} file{'s' if len(files) != 1 else ''} · {clip(names, w - 20)}{more}",
+                            style=p["dim"]))
         if steered:
             out.append(Text("  ↳ sent while working", style=p["dim"]))
         return self.render(*out) + "\n"
@@ -348,10 +410,10 @@ class Renderer:
     def markdown(self, text: str, first=True) -> str:
         """Finished markdown of an assistant message, one block after the other with one
         blank line between them (rich's own spacing between elements is uneven)."""
-        blocks, used = split_blocks(text.strip("\n") + "\n\n")
+        blocks, used = split_blocks(text.strip("\n") + "\n\n", final=True)
         out = []
         for b in blocks or [text]:
-            md = _Markdown(b.strip("\n"), code_theme=self.code_theme(), hyperlinks=False,
+            md = _Markdown(_prepare(b.strip("\n")), code_theme=self.code_theme(), hyperlinks=False,
                            justify="default")
             body = _tidy(self.render(md, width=self.width - 2))
             if not body.strip():

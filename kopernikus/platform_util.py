@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import config
@@ -175,3 +176,60 @@ def _existing(path) -> Path | None:
 def _plain(text, limit: int) -> str:
     s = str(text).replace("\0", "")
     return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+# ---------------------------------------------------------------- memory
+
+_GIB = 2 ** 30
+_mem_cache = {"at": 0.0, "value": None}
+
+
+def _machine_memory():
+    """(total, used) bytes of this computer. On macOS "used" is what Activity Monitor calls
+    Memory Used: app memory, wired and compressed memory, not the file cache."""
+    if sys.platform == "darwin":
+        total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True,
+                                   timeout=2).stdout.strip())
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=2).stdout
+        page = int(re.search(r"page size of (\d+)", out).group(1))
+        pages = {k.strip().strip('"').lower(): int(v) for k, v in re.findall(r"^(.+?):\s+(\d+)\.?$", out, re.M)}
+        app = pages.get("anonymous pages", pages.get("pages active", 0)) - pages.get("pages purgeable", 0)
+        used = app + pages.get("pages wired down", 0) + pages.get("pages occupied by compressor", 0)
+        return total, max(used, 0) * page
+    info = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            key, _, rest = line.partition(":")
+            info[key] = int(rest.split()[0]) * 1024
+    return info["MemTotal"], info["MemTotal"] - info.get("MemAvailable", info.get("MemFree", 0))
+
+
+def _own_memory() -> int:
+    """Bytes this process uses, the model included (on macOS its footprint, like Activity Monitor)."""
+    if sys.platform == "darwin":
+        import ctypes
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        buf = ctypes.create_string_buffer(512)
+        if lib.proc_pid_rusage(os.getpid(), 0, buf) == 0:      # RUSAGE_INFO_V0
+            return int.from_bytes(buf.raw[72:80], "little")     # ri_phys_footprint
+        return 0
+    with open("/proc/self/status") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    return 0
+
+
+def memory_use(max_age: float = 2.0) -> dict | None:
+    """Memory of this computer and of Kopernikus in GB (2^30 bytes), at most max_age old."""
+    now = time.monotonic()
+    if _mem_cache["value"] is not None and now - _mem_cache["at"] < max_age:
+        return _mem_cache["value"]
+    try:
+        total, used = _machine_memory()
+        value = {"total_gb": round(total / _GIB, 1), "used_gb": round(used / _GIB, 1),
+                 "app_gb": round(_own_memory() / _GIB, 1)}
+    except (OSError, ValueError, AttributeError, KeyError, subprocess.SubprocessError):
+        value = None
+    _mem_cache.update(at=now, value=value)
+    return value

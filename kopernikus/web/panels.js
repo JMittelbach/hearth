@@ -325,6 +325,13 @@
     return h("div", { class: cls.join(" "), role: "treeitem", "aria-level": depth + 1, "aria-selected": String(S.tree.sel === rel),
       "aria-expanded": e.dir ? String(open) : null, "data-rel": rel, title: rel + (what ? " · " + what : ""),
       onclick: () => activate(item),
+      ondblclick: () => { if (!e.dir) H.preview.openFile(S.tree.root, rel, null, { pin: true }); },
+      draggable: "true",
+      ondragstart: (ev) => {      // drop on the chat to mention it
+        ev.dataTransfer.setData("text/x-kopernikus-path", JSON.stringify([rel, !!e.dir]));
+        ev.dataTransfer.setData("text/plain", rel);
+        ev.dataTransfer.effectAllowed = "copy";
+      },
       oncontextmenu: (ev) => { ev.preventDefault(); select(rel); contextMenu(ev, item); } },
     indent(depth),
     h("span", { class: "tw-chev", html: e.dir ? icon("chevron-right") : "" }),
@@ -368,7 +375,7 @@
         saveOpen();
         S.tree.sel = r.path;
         await H.refreshFiles({ fresh: true });
-        if (!c.dir) H.preview.openFile(S.tree.root, r.path);
+        if (!c.dir) H.preview.openFile(S.tree.root, r.path, null, { pin: true });
         H.refreshGit();
       } catch (err) { toast(err.message, "error"); renderFiles(); }
     }
@@ -393,7 +400,7 @@
       H.popItem({ label: "New file…", icon: "file-plus", onclick: () => startCreate(false, rel) }),
       H.popItem({ label: "New folder…", icon: "folder-plus", onclick: () => startCreate(true, rel) }), sep(),
     ] : [
-      H.popItem({ label: "Open preview", icon: "eye", onclick: () => H.preview.openFile(S.tree.root, rel) }),
+      H.popItem({ label: "Open", icon: "file", onclick: () => H.preview.openFile(S.tree.root, rel, null, { pin: true }) }),
       H.popItem({ label: "Open in VS Code", icon: "external", onclick: () => openIn(S.tree.root, rel, "vscode") }), sep(),
     ];
     items.push(
@@ -677,80 +684,6 @@
   }
   H.renderGit = renderGit;
 
-  // ---------------------------------------------------------------- preview (right)
-  const pv = () => $("#preview");
-  H.preview = {
-    current: null,
-    refresh() {
-      const c = this.current;
-      if (!c) return;
-      if (c.kind === "diff") this.openDiff(c.root, c.rel);
-      else this.openFile(c.root, c.rel);
-    },
-    close() {
-      $("#app").classList.remove("with-preview");
-      pv().textContent = "";
-      this.current = null;
-      if (S.tree) { S.tree.sel = null; renderFiles(); }
-      S.gitSel = null;
-      if (S.git) renderGit();
-    },
-    frame(title, sub, actions, body) {
-      const el = pv();
-      el.textContent = "";
-      el.append(h("div", { class: "pv-head" },
-        h("div", { class: "pv-title" }, h("span", { class: "pv-name" }, title), sub ? h("span", { class: "pv-sub" }, sub) : null),
-        ...actions, iconBtn("x", "Close (Esc)", () => this.close())), body);
-      $("#app").classList.add("with-preview");
-    },
-    async openFile(root, rel, line) {
-      this.current = { kind: "file", root, rel };
-      const actions = [
-        iconBtn("at", "Mention in chat", () => mention(rel)),
-        iconBtn("external", "Open in VS Code", () => openIn(root, rel, "vscode")),
-        iconBtn("finder", H.revealLabel, () => openIn(root, rel, "finder")),
-      ];
-      const body = h("div", { class: "pv-body" }, h("div", { class: "panel-empty" }, h("span", { class: "spin" })));
-      this.frame(H.base(rel), H.dir(rel), actions, body);
-      try {
-        const f = await api("GET", "/api/file" + H.q({ root, path: rel }));
-        if (!this.current || this.current.rel !== rel) return;
-        body.textContent = "";
-        if (f.binary) { body.append(h("div", { class: "panel-empty" }, h("p", {}, `Binary file · ${fmtSize(f.size)}. It cannot be previewed.`))); return; }
-        const lang = langOf(rel);
-        const big = f.content.length > 200000;
-        const html = big ? MD.esc(f.content) : MD.highlight(f.content, lang);
-        const lines = html.split("\n");
-        if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-        const code = h("div", { class: "code-view" });
-        code.innerHTML = lines.map((l, i) => `<div class="cl" data-n="${i + 1}">${l || " "}</div>`).join("");
-        body.append(code);
-        if (f.truncated) body.append(h("div", { class: "pv-note" }, `Showing the first 1 MB of ${fmtSize(f.size)}.`));
-        if (line) {
-          const target = code.children[line - 1];
-          if (target) { target.classList.add("hl"); target.scrollIntoView({ block: "center" }); }
-        }
-      } catch (e) { body.textContent = ""; body.append(h("div", { class: "panel-empty" }, h("p", {}, e.message))); }
-    },
-    async openDiff(root, path) {
-      this.current = { kind: "diff", root, rel: path };
-      const actions = path ? [
-        iconBtn("file", "Open file", () => { const f = (S.git && S.git.files || []).find((x) => x.path === path); if (f && f.code !== "D") this.openFile(root, relToProject(f.abs, root)); }),
-        iconBtn("external", "Open in VS Code", () => { const f = (S.git && S.git.files || []).find((x) => x.path === path); if (f) openIn(root, relToProject(f.abs, root), "vscode"); }),
-      ] : [];
-      const body = h("div", { class: "pv-body" }, h("div", { class: "panel-empty" }, h("span", { class: "spin" })));
-      const dir = path ? H.dir(path.replace(/\/$/, "")) : "";
-      this.frame(path ? H.base(path.replace(/\/$/, "")) : "All changes", path ? "Changes" + (dir ? " · " + dir : "") : H.base(root), actions, body);
-      try {
-        const d = await api("GET", "/api/git/diff" + H.q({ root, path }));
-        if (!this.current || this.current.rel !== path) return;
-        body.textContent = "";
-        if (!d.diff.trim()) { body.append(h("div", { class: "panel-empty" }, h("p", {}, "No changes."))); return; }
-        body.append(fullDiff(d.diff));
-      } catch (e) { body.textContent = ""; body.append(h("div", { class: "panel-empty" }, h("p", {}, e.message))); }
-    },
-  };
-
   function relToProject(abs, root) {
     const r = root.replace(/\/$/, "") + "/";
     return abs.startsWith(r) ? abs.slice(r.length) : abs;
@@ -778,4 +711,7 @@
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
+
+  // For the editor (editor.js).
+  Object.assign(H, { langOf, fullDiff, openIn, relToProject, fmtSize, copyText });
 })();

@@ -79,6 +79,7 @@
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.2v.3"/>',
     shield: '<path d="M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6z"/>',
     cpu: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+    flask: '<path d="M9 3h6"/><path d="M10 3v6.2L4.9 18.3A1.8 1.8 0 0 0 6.5 21h11a1.8 1.8 0 0 0 1.6-2.7L14 9.2V3"/><path d="M7.2 15h9.6"/>',
     chat: '<path d="M20 12.5a7.5 7.5 0 0 1-11 6.6L4 20l1-4.4A7.5 7.5 0 1 1 20 12.5z"/>',
     bot: '<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5M9 13h.01M15 13h.01M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
     branch: '<circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5a6 6 0 0 1-6 6h-3"/>',
@@ -97,6 +98,8 @@
     moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.2"/>',
     compress: '<path d="M4 9h16M4 15h16M12 3v4M9.5 5 12 7.5 14.5 5M12 21v-4M9.5 19l2.5-2.5 2.5 2.5"/>',
+    maximize: '<path d="M14.5 4H20v5.5M9.5 20H4v-5.5M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
+    minimize: '<path d="M4.5 14H10v5.5M19.5 10H14V4.5M10 14l-6.5 6.5M14 10l6.5-6.5"/>',
     copy: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
   };
   /** Trusted markup made by this file (icons). h() inserts it as HTML; everything else is text. */
@@ -140,6 +143,13 @@
 
   // ---------------------------------------------------------------- formatting
   H.num = (n) => Number(n || 0).toLocaleString("en-US");
+  H.fmtBytes = (b) => {
+    b = Number(b || 0);
+    if (b === 0) return "0 KB";
+    if (b < 1000) return `${b} bytes`;
+    const [v, unit] = b < 1e6 ? [b / 1e3, "KB"] : b < 1e9 ? [b / 1e6, "MB"] : [b / 1e9, "GB"];
+    return `${v.toLocaleString("en-US", { maximumFractionDigits: v < 10 ? 1 : 0 })} ${unit}`;
+  };
   H.secs = (s) => Number(s || 0).toLocaleString("en-US", { maximumFractionDigits: 1, minimumFractionDigits: s < 10 ? 1 : 0 });
   H.kTok = (n) => (n >= 1000 ? (n / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "k" : String(n || 0));
   H.base = (p) => (p || "").replace(/\/+$/, "").split("/").pop() || p;
@@ -185,7 +195,7 @@
   H.plural = (n, word, many) => `${n} ${n === 1 ? word : many || word + "s"}`;
   // Shortcut labels are written with Mac symbols; elsewhere they read Ctrl+, Alt+, Shift+.
   H.mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
-  H.keys = (s) => (H.mac ? s : String(s).replace(/⌘/g, "Ctrl+").replace(/⌥/g, "Alt+").replace(/⇧/g, "Shift+"));
+  H.keys = (s) => (H.mac ? s : String(s).replace(/[⌘⌃]/g, "Ctrl+").replace(/⌥/g, "Alt+").replace(/⇧/g, "Shift+"));
   H.revealLabel = H.mac ? "Reveal in Finder" : "Show in folder";
 
   // ---------------------------------------------------------------- API
@@ -199,7 +209,12 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `${r.status} ${r.statusText}`);
+    if (!r.ok) {
+      const err = new Error(data.error || `${r.status} ${r.statusText}`);
+      err.status = r.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   };
   H.q = (obj) => "?" + new URLSearchParams(Object.entries(obj).filter(([, v]) => v != null && v !== "")).toString();
@@ -251,7 +266,7 @@
   });
 
   /** Modal dialog. Returns {el, close}. */
-  H.modal = function modal({ title, text, body, actions = [], wide = false, onclose }) {
+  H.modal = function modal({ title, text, body, actions = [], wide = false, onclose, focus }) {
     H.closeLayer();
     let closed = false;
     const finish = () => {
@@ -281,7 +296,8 @@
     const scrim = h("div", { class: "scrim", onmousedown: (e) => { if (e.target === scrim) close(null); } }, form);
     $("#layer").append(scrim);
     activeModal = handle;
-    setTimeout(() => { const f = form.querySelector("input, textarea, select, button.primary"); f && f.focus(); }, 30);
+    // focus: a selector of what gets the focus first (by default the first field).
+    setTimeout(() => { const f = form.querySelector(focus || "input, textarea, select, button.primary"); f && f.focus(); }, 30);
     return { el: form, close };
   };
 

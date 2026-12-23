@@ -18,6 +18,9 @@ IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_ca
 MAX_MODEL_OUTPUT = 24_000   # characters of tool output the model sees
 MAX_READ_LINES = 1500
 MAX_READ_CHARS = 40_000     # one read_file call shows at most this much
+MAX_HITS = 2000             # search results collected before a search stops early
+MAX_SEARCH_FILE = 20 << 20  # larger files (data dumps, logs) are not searched
+SEARCH_SECONDS = 30
 RG = shutil.which("rg")
 
 
@@ -173,49 +176,195 @@ def _list_dir(ws, path=".", depth=2, should_stop=None):
                       display={"detail": _n(count, "entry"), "output": body, "path": str(root)})
 
 
+def _lines_of(cmd, cwd, should_stop=None, limit=MAX_HITS, timeout=SEARCH_SECONDS):
+    """Output lines of a search command, read as they come: it stops early after `limit`
+    lines, after `timeout` seconds or when the user stops the run. Returns (lines, code,
+    stderr, cut)."""
+    import tempfile
+    errfile = tempfile.TemporaryFile()  # a pipe could fill up and block the search
+    proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=errfile, text=True, errors="replace")
+    lines, cut = [], False
+    deadline = time.monotonic() + timeout
+    stop = should_stop or (lambda: False)
+    done = threading.Event()
+
+    def watch():                         # a search that hangs or that the user stops
+        while not done.wait(0.2):
+            if stop() or time.monotonic() > deadline:
+                proc.kill()
+                return
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        for line in proc.stdout:
+            lines.append(line.rstrip("\n"))
+            if len(lines) >= limit:
+                cut = True
+                proc.kill()
+                break
+        code = proc.wait()
+        errfile.seek(0)
+        err = errfile.read(20_000).decode("utf-8", "replace")
+    finally:
+        done.set()
+        proc.stdout.close()
+        errfile.close()
+    if stop():
+        raise ToolError("Stopped by the user")
+    if time.monotonic() > deadline and not cut:
+        cut = True
+    return lines, code, err, cut
+
+
+def _named(*wanted) -> set:
+    """Ignored folder names that a search asks for itself, as in path="node_modules/x"
+    or pattern="**/.venv/**/*.py": those folders are searched after all."""
+    parts = {part for w in wanted if w for part in re.split(r"[\\/]", str(w))}
+    return IGNORE_DIRS & parts
+
+
+def _rg_skips(named=()) -> list:
+    """ripgrep options that leave out the folders in IGNORE_DIRS, as the built-in walk does
+    (ripgrep itself only skips what .gitignore lists). The trailing slash keeps files
+    with such a name, a build script called build for example."""
+    out = []
+    for name in sorted(IGNORE_DIRS - set(named)):
+        out += ["--glob", f"!{name}/"]
+    return out
+
+
+def _glob_matcher(pattern: str):
+    """A glob as ripgrep reads it, for the built-in search: * and ? stay inside one folder,
+    **/ is any number of folders, {a,b} is either; a glob without a slash matches the
+    file name in any folder, one that starts with / only at the top."""
+    anchored = pattern.startswith("/")
+    pattern = pattern.lstrip("/")
+    rx, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            rx, i = rx + "(?:.*/)?", i + 3
+            continue
+        if pattern.startswith("**", i):
+            rx, i = rx + ".*", i + 2
+            continue
+        c = pattern[i]
+        if c == "*":
+            rx += "[^/]*"
+        elif c == "?":
+            rx += "[^/]"
+        elif c == "{" and "}" in pattern[i:]:
+            j = pattern.index("}", i)
+            rx += "(?:" + "|".join(re.escape(a) for a in pattern[i + 1:j].split(",")) + ")"
+            i = j
+        else:
+            rx += re.escape(c)
+        i += 1
+    full = re.compile(rx + r"\Z")
+    anywhere = not anchored and "/" not in pattern.rstrip("/")
+    return lambda rel: bool(full.match(rel) or (anywhere and full.match(rel.rsplit("/", 1)[-1])))
+
+
+def _clean_glob(glob):
+    """A glob as models write it: ripgrep finds nothing for ./src/*.py, so ./ goes."""
+    return re.sub(r"^(?:\./)+", "", (glob or "").strip()) or None
+
+
+def _walk_files(ws, target: Path, should_stop=None, named=()):
+    """Files under `target` without ignored folders (when ripgrep is not installed)."""
+    stop = should_stop or (lambda: False)
+    if target.is_file():
+        yield target
+        return
+    skip = IGNORE_DIRS - set(named)
+    for dirpath, dirnames, filenames in os.walk(target):
+        if stop():
+            raise ToolError("Stopped by the user")
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
 def _find_files(ws, pattern, should_stop=None):
-    files = []
+    cut = False
+    pattern = _clean_glob(pattern) or "*"
+    named = _named(pattern)
     if RG:
-        r = subprocess.run([RG, "--files", "--hidden", "--glob", pattern, "--glob", "!.git"],
-                           cwd=ws.root, capture_output=True, text=True, timeout=30)
-        files = sorted(r.stdout.splitlines())
+        files, _, _, cut = _lines_of([RG, "--files", "--hidden", "--glob", pattern, *_rg_skips(named)],
+                                     ws.root, should_stop, limit=20_000)
+        files.sort()
     else:
-        files = sorted(ws.rel(p) for p in ws.root.glob(pattern)
-                       if p.is_file() and not IGNORE_DIRS & set(p.relative_to(ws.root).parts))
+        matches = _glob_matcher(pattern)
+        files, t0 = [], time.monotonic()
+        for f in _walk_files(ws, ws.root, should_stop, named):
+            rel = ws.rel(f)
+            if matches(rel):
+                files.append(rel)
+            if len(files) >= 20_000 or time.monotonic() - t0 > SEARCH_SECONDS:
+                cut = True
+                break
     shown = files[:300]
-    body = "\n".join(shown) + (f"\n... and {len(files) - 300} more" if len(files) > 300 else "")
+    more = len(files) - len(shown)
+    body = "\n".join(shown) + (f"\n... and {more}{'+' if cut else ''} more" if more > 0 else "")
     return ToolResult(body or "No files found.",
-                      display={"detail": _n(len(files), "file"), "output": body})
+                      display={"detail": _n(len(files), "file") + ("+" if cut else ""), "output": body})
+
+
+def _count_lines(p: Path, cap: int = 512 << 20) -> tuple:
+    """(lines, exact) of a text file; files over `cap` bytes are estimated."""
+    size = p.stat().st_size
+    n, seen, last = 0, 0, b"\n"
+    with open(p, "rb") as f:
+        while seen < min(size, cap):
+            chunk = f.read(4 << 20)
+            if not chunk:
+                break
+            n += chunk.count(b"\n")
+            seen += len(chunk)
+            last = chunk[-1:]
+    if seen >= size:
+        return n + (1 if size and last != b"\n" else 0), True
+    return int(n * size / max(1, seen)), False
 
 
 def _read_file(ws, path, start_line=None, end_line=None, should_stop=None):
+    """The lines asked for, read line by line: a log or data file of gigabytes is never
+    loaded as a whole."""
     p = ws.path(path)
     if not p.is_file():
         raise ToolError(f"File not found: {path}")
-    raw = p.read_bytes()
-    if b"\0" in raw[:8192]:
-        raise ToolError(f"{path} is a binary file")
-    lines = raw.decode("utf-8", errors="replace").splitlines()
-    total = len(lines)
+    with open(p, "rb") as f:
+        if b"\0" in f.read(8192):
+            raise ToolError(f"{path} is a binary file")
+    total, exact = _count_lines(p)
     start = max(1, start_line or 1)
-    end = min(total, end_line or (start + MAX_READ_LINES - 1))
+    if total and start > total and exact:
+        raise ToolError(f"{path} has only {total} lines")
+    end = min(total, end_line or (start + MAX_READ_LINES - 1)) if exact else \
+        (end_line or (start + MAX_READ_LINES - 1))
     if end - start + 1 > MAX_READ_LINES:
         end = start + MAX_READ_LINES - 1
-    out, size = [], 0
-    for i in range(start - 1, end):
-        line = lines[i]
-        if len(line) > 1000:
-            line = line[:1000] + " ...(line cut)"
-        size += len(line) + 7
-        if size > MAX_READ_CHARS and out:
-            end = i                     # stop here: the model can read on from this line
-            break
-        out.append(f"{i + 1:>5}\t{line}")
+    out, size, last = [], 0, start - 1
+    with open(p, "rb") as f:
+        for i, raw in enumerate(f, 1):
+            if i < start:
+                continue
+            if i > end:
+                break
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if len(line) > 1000:
+                line = line[:1000] + " ...(line cut)"
+            size += len(line) + 7
+            if size > MAX_READ_CHARS and out:
+                break                   # stop here: the model can read on from this line
+            out.append(f"{i:>5}\t{line}")
+            last = i
+    end = last if out else end
     body = "\n".join(out)
+    about = "" if exact else "about "
     note = ""
     if start > 1 or end < total:
-        note = f"\n[{ws.rel(p)}: lines {start}-{end} of {total}. Use start_line/end_line for more.]"
-    detail = (f"lines {start}–{end} of {total}" if (start > 1 or end < total)
+        note = f"\n[{ws.rel(p)}: lines {start}-{end} of {about}{total}. Use start_line/end_line for more.]"
+    detail = (f"lines {start}–{end} of {about}{total}" if (start > 1 or end < total)
               else _n(total, "line"))
     return ToolResult((body or "(empty file)") + note,
                       display={"detail": detail, "output": body, "path": str(p), "line": start})
@@ -223,36 +372,53 @@ def _read_file(ws, path, start_line=None, end_line=None, should_stop=None):
 
 def _grep(ws, pattern, path=".", glob=None, should_stop=None):
     target = ws.path(path)
+    cut = False
+    glob = _clean_glob(glob)
+    named = _named(ws.rel(target), glob)
     if RG:
         cmd = [RG, "-n", "--no-heading", "--color=never", "-S", "--max-columns=300",
-               "--max-columns-preview", "--hidden", "--glob", "!.git"]
+               "--max-columns-preview", "--hidden", *_rg_skips(named),
+               "--max-filesize", str(MAX_SEARCH_FILE)]
         if glob:
             cmd += ["--glob", glob]
         cmd += ["-e", pattern, "--", ws.rel(target)]
-        r = subprocess.run(cmd, cwd=ws.root, capture_output=True, text=True, timeout=60)
-        if r.returncode == 2:
-            raise ToolError(r.stderr.strip() or "invalid pattern")
-        hits = r.stdout.splitlines()
+        hits, code, err, cut = _lines_of(cmd, ws.root, should_stop)
+        if code == 2 and not hits and not cut:
+            raise ToolError(err.strip() or "invalid pattern")
+        hits = [h[2:] if h.startswith("./") else h for h in hits]   # rg writes ./ for path "."
     else:
         try:
             rx = re.compile(pattern)
         except re.error as e:
             raise ToolError(f"invalid pattern: {e}") from e
-        hits = []
-        files = [target] if target.is_file() else [
-            f for f in target.rglob(glob or "*")
-            if f.is_file() and not IGNORE_DIRS & set(f.relative_to(ws.root).parts)]
-        for f in files:
+        only = _glob_matcher(glob) if glob else None
+        hits, t0 = [], time.monotonic()
+        for f in _walk_files(ws, target, should_stop, named):
+            if only and not only(ws.rel(f)):
+                continue
             try:
-                for n, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
-                    if rx.search(line):
-                        hits.append(f"{ws.rel(f)}:{n}:{line[:300]}")
+                if f.stat().st_size > MAX_SEARCH_FILE:
+                    continue
+                with open(f, "rb") as fh:
+                    if b"\0" in fh.read(4096):
+                        continue        # binary
+                    fh.seek(0)
+                    for n, raw in enumerate(fh, 1):
+                        line = raw.decode("utf-8", errors="ignore").rstrip("\r\n")
+                        if rx.search(line):
+                            hits.append(f"{ws.rel(f)}:{n}:{line[:300]}")
             except OSError:
                 continue
+            if len(hits) >= MAX_HITS or time.monotonic() - t0 > SEARCH_SECONDS:
+                cut = True
+                break
     shown = hits[:200]
-    body = "\n".join(shown) + (f"\n... and {len(hits) - 200} more matches" if len(hits) > 200 else "")
+    more = len(hits) - len(shown)
+    body = "\n".join(shown) + (f"\n... and {more}{'+' if cut else ''} more matches" if more > 0 else "")
+    if cut and more <= 0:
+        body += "\n[The search stopped early. Narrow it with a path or a glob.]"
     return ToolResult(body or "No matches.",
-                      display={"detail": _n(len(hits), "match"), "output": body})
+                      display={"detail": _n(len(hits), "match") + ("+" if cut else ""), "output": body})
 
 
 # ---------------------------------------------------------------------- edits

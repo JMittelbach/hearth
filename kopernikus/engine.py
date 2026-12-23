@@ -17,6 +17,10 @@ Three more shortcuts on top of that:
   part is processed once (ahead of time by warm()) and copied into every new chat.
 - warm(): loads the model and prepares the shared prefix while nobody is waiting.
 
+Caches also go to disk (kvstore.py) when they leave memory: when a chat's cache makes
+room for others, when the model is unloaded, and when Kopernikus shuts down. A chat
+that comes back loads its file instead of reading the whole conversation again.
+
 Jobs run by priority: interactive chats (0) before background agents (1) before
 background housekeeping (2), so a chat never waits behind more than the job that is
 already running. Housekeeping jobs give way as soon as anything else is queued.
@@ -33,6 +37,9 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from . import dialects
+from .kvstore import MIN_TOKENS, KVStore, base_name
+
 log = logging.getLogger("kopernikus.engine")
 
 # Qwen-style templates drop the <think> block of earlier assistant turns as soon as a
@@ -48,6 +55,34 @@ The user's message: {text}"""
 # Appended when a thought reaches its budget (reasoning effort low or medium).
 FORCE_ANSWER = "\n\nI have thought about this enough; time to act.\n</think>\n\n"
 BACKGROUND = 2  # priority of housekeeping jobs
+
+# A small model sometimes falls into a loop and writes the same text until the length
+# limit, which takes minutes. When the end of a reply is one piece of text repeated
+# LOOP_COPIES times over LOOP_WINDOW characters, the reply is stopped. Tool calls are
+# not checked: a file the model writes may well repeat itself.
+LOOP_WINDOW = 3000
+LOOP_COPIES = 3
+TOOL_OPEN, TOOL_CLOSE = "<tool_call>", "</tool_call>"
+
+
+def loop_period(text: str) -> int:
+    """Length of the piece of text that the end of `text` keeps repeating, else 0."""
+    if len(text) < LOOP_WINDOW:
+        return 0
+    s = text[-LOOP_WINDOW:]
+    probe = s[-24:]
+    for p in range(1, LOOP_WINDOW // LOOP_COPIES + 1):
+        if s[-24 - p:-p] == probe and s[p:] == s[:-p]:
+            return p
+    return 0
+
+
+def cut_repeats(text: str, period: int) -> str:
+    """`text` with a repeated end reduced to a single copy."""
+    i = len(text) - period - 1
+    while i >= 0 and text[i] == text[i + period]:
+        i -= 1
+    return text[:i + 1 + period]
 
 
 class Cancelled(Exception):
@@ -130,7 +165,16 @@ class Engine:
         self._caches = OrderedDict()  # session id -> (tokens, cache) at the end of the prompt
         self._live = None             # (session id, tokens, cache) right after the last reply
         self._base = None             # (tokens, cache) of the shared system prompt + tools
+        self.kv = KVStore(cfg)        # caches on disk (see kvstore.py)
+        self._kv_key = None           # model key of the loaded model's cache files
+        self._pending = OrderedDict() # name -> (tokens, cache) waiting to be written to disk
+        self._flush_queued = False
+        self._on_disk = {}            # name -> the tokens its file holds
         self.can_think = True         # the chat template supports a thinking switch
+        self.dialect = dialects.QWEN  # how the model writes thinking and tool calls
+        self.opened = False           # the last prompt ended inside a thought
+        self._opens = False
+        self.sampling = None          # the model's own sampling settings (generation_config.json)
         self.has_vision = False       # the checkpoint ships an image encoder
         self._think_end = None        # token id of </think>
         self._vision = None           # (vision-language model, processor), sharing our weights
@@ -150,7 +194,7 @@ class Engine:
         mem = None
         if self.state == "ready":
             import mlx.core as mx
-            mem = round(mx.get_active_memory() / 1e9, 1)
+            mem = round(mx.get_active_memory() / 2 ** 30, 1)
         model = self.model_id or self.cfg["model"]
         from . import models
         out = {"state": self.state, "model": model, "label": models.label(model),
@@ -182,11 +226,27 @@ class Engine:
         return self._call(self._unload)
 
     def drop_session(self, session_id: str):
+        """Forget a chat's caches, in memory and on disk. Returns at once."""
+        self.kv.forget(session_id)
+
         def run():
             self._caches.pop(session_id, None)
+            self._pending.pop(session_id, None)
+            self._on_disk.pop(session_id, None)
             if self._live and self._live[0] == session_id:
                 self._live = None
-        return self._call(run)
+            self.kv.forget(session_id)  # again, in case a write was under way
+        self._jobs.put((0, next(self._seq), _Job(run, ())))
+
+    def flush(self, timeout: float = 8.0) -> bool:
+        """Write the caches in memory to disk (on shutdown), so chats go on where they
+        were after a restart. Waits at most `timeout` seconds."""
+        if self._kv_key is None or not self.kv.enabled() or not (
+                self._caches or self._pending or self._base):
+            return True
+        job = _Job(self._persist_all, ())
+        self._jobs.put((-1, next(self._seq), job))    # before anything else that waits
+        return job.done.wait(timeout)
 
     def warm(self, messages=None, tools=None, effort=None):
         """Load the model in the background and, given a sample chat (system prompt and
@@ -308,6 +368,7 @@ class Engine:
                 from mlx_lm import load
                 self.model, self.tok = load(str(path))
             self.model_path = path
+            self._kv_key = KVStore.model_key(model_id, path) if self.backend == "lm" else None
         except Cancelled:
             self.state, self.model_id = "idle", None      # the download goes on by itself
             raise
@@ -317,23 +378,29 @@ class Engine:
             log.exception("loading %s failed", model_id)
             raise
         tmpl = getattr(self.tok, "chat_template", None)
+        self.dialect = dialects.detect(tmpl)
         self.template = (tmpl.replace(_STRIP_CONDITION, "{%- if true %}")
                          if isinstance(tmpl, str) and _STRIP_CONDITION in tmpl else None)
-        caps = model_capabilities(getattr(self.model, "config", None), tmpl)
+        caps = model_capabilities(getattr(self.model, "config", None), tmpl, self.dialect)
         self.can_think, self.efforts = caps["thinking"], caps["efforts"]
+        self.sampling = _sampling(path, self.dialect)
+        # Images go through mlx-vlm's Qwen path; for the other families it is not tested yet.
         if self.backend == "vlm":
-            self.has_vision = self._vision is not None
+            self.has_vision = self._vision is not None and self.dialect is dialects.QWEN
         else:
-            self.has_vision = ((caps["vision"] or _snapshot_has_vision(path)) and _vision_runtime())
+            self.has_vision = (self.dialect is dialects.QWEN and (caps["vision"] or _snapshot_has_vision(path))
+                               and _vision_runtime())
         vocab = self.tok.get_vocab()
-        self._think_end, self._im_start = vocab.get("</think>"), vocab.get("<|im_start|>")
+        close = self.dialect.think_close
+        self._think_end = vocab.get(close) if close else None
+        self._im_start = vocab.get("<|im_start|>")
         ids = self.tok.encode("system", add_special_tokens=False)
         self._system_tok = ids[0] if len(ids) == 1 else None
         self._enc, self._enc_checks, self._im_start_ok = None, 0, True
         self._local[model_id] = (time.time(), True)
         self.state = "ready"
-        log.info("loaded %s (%s) in %.1fs", model_id, "mlx-vlm" if self.backend == "vlm" else "mlx-lm",
-                 time.time() - t0)
+        log.info("loaded %s (%s, %s format) in %.1fs", model_id, "mlx-vlm" if self.backend == "vlm" else "mlx-lm",
+                 self.dialect.name, time.time() - t0)
 
     def _fetch(self, model_id: str, should_stop=None) -> Path:
         """The model's local folder, downloading it first (with progress) if needed. When
@@ -366,10 +433,18 @@ class Engine:
         if self.model is None and self.state != "error":
             return
         import mlx.core as mx
+        try:
+            self._persist_all()         # chats go on from disk once the model is back
+        except Exception:  # noqa: BLE001 - unloading must not fail
+            log.exception("could not save the caches")
         self.model = self.tok = self.template = None
-        self.model_id = self.model_path = self.backend = self.efforts = None
+        self.model_id = self.model_path = self.backend = self.efforts = self.sampling = None
+        self.dialect = dialects.QWEN
         self._vision = None
         self._caches.clear()
+        self._pending.clear()
+        self._on_disk.clear()
+        self._kv_key = None
         self._live = self._base = self._enc = None
         gc.collect()
         mx.clear_cache()
@@ -385,20 +460,24 @@ class Engine:
 
     def _render(self, messages, tools, thinking, generation=True, effort=None) -> list:
         self._ensure_model()
+        d = self.dialect
+        msgs, tools = d.to_template(messages, tools)
         kw = {"tools": tools or None, "add_generation_prompt": generation, "tokenize": False,
-              "enable_thinking": bool(thinking)}
+              **d.template_kwargs(thinking)}
         level = self._native_effort(effort, thinking)
         if level is not None:
             # The template writes the effort into the system block. It stays the chat's
             # effort on every step, so the prompt keeps its start and the cache stays valid.
-            kw["enable_thinking"], kw["reasoning_effort"] = None, level
+            kw["reasoning_effort"] = level
+            if "enable_thinking" in kw:
+                kw["enable_thinking"] = None
         if self.template:
             kw["chat_template"] = self.template
-        clean = [{k: v for k, v in m.items() if k in ("role", "content", "tool_calls")}
-                 for m in messages]
-        text = self.tok.apply_chat_template(clean, **kw)
-        if level not in (None, "off") and generation and not thinking:
+        text = self.tok.apply_chat_template(msgs, **kw)
+        if d is dialects.QWEN and level not in (None, "off") and generation and not thinking:
             text += "</think>"          # this step acts without thinking first
+        if generation:
+            self._opens = d.prompt_opens(text)
         return self._encode(text)
 
     def _native_effort(self, effort, thinking):
@@ -408,9 +487,14 @@ class Engine:
         if not levels:
             return None
         effort = effort or ("high" if thinking else "off")
-        on = [x for x in levels if x != "off"]
+        off = next((x for x in levels if x in ("off", "none", "minimal")), None)
+        on = [x for x in levels if x not in ("off", "none", "minimal")]
         if effort == "off" or not on:
-            return "off" if "off" in levels else None
+            if off:
+                return off
+            # no level for "off": the thinking switch decides, or else the lowest level
+            switch = "enable_thinking" in self.dialect.template_kwargs(False)
+            return None if switch or not on else on[0]
         return {"low": on[0], "high": on[-1]}.get(effort, on[len(on) // 2])
 
     def _encode(self, text: str) -> list:
@@ -489,6 +573,13 @@ class Engine:
                 return copy.deepcopy(staged[1]), len(staged[0])
             del self._caches[f"{session_id}~tidy"]
             return staged[1], len(staged[0])
+        # left memory a moment ago and still waiting to be written to disk
+        pend = self._pending.get(session_id) if session_id else None
+        if pend is not None and len(pend[0]) < len(tokens) and tokens[:len(pend[0])] == pend[0]:
+            if keep:
+                return copy.deepcopy(pend[1]), len(pend[0])
+            del self._pending[session_id]
+            return pend[1], len(pend[0])
         if entry is not None:
             ctoks, cache = entry
             n = len(ctoks)
@@ -502,11 +593,78 @@ class Engine:
                     return cache, k
             log.info("cache miss for session %s", session_id)
         base = self._base
-        if base is not None:
-            b = len(base[0])
-            if b < len(tokens) and tokens[:b] == base[0]:
-                return copy.deepcopy(base[1]), b
+        b = len(base[0]) if base is not None else 0
+        if not (b and b < len(tokens) and tokens[:b] == base[0]):
+            b = 0
+        hit = self._load_saved(session_id, tokens, keep, longer_than=b)
+        if hit is not None:
+            return hit
+        if b:
+            return copy.deepcopy(base[1]), b
         return make_prompt_cache(self.model), 0
+
+    # ------------------------------------------------------------------ caches on disk
+
+    def _load_saved(self, name, tokens, keep=False, exact=False, longer_than=0):
+        """(cache, n) from the cache file `name` if it holds the start of `tokens`."""
+        if not name or "~" in name or self._kv_key is None:
+            return None
+        try:
+            hit = self.kv.load(self._kv_key, name, tokens, exact=exact,
+                               longer_than=longer_than, delete_stale=not keep)
+        except Exception:  # noqa: BLE001 - a cache file is only a shortcut
+            log.exception("could not read the cache file of %s", name)
+            return None
+        if hit is not None:
+            self._on_disk[name] = list(tokens[:hit[1]])
+        return hit
+
+    def _queue_save(self, name, entry, force=False):
+        """Write a cache that leaves memory to disk soon, in the background. Short chats
+        are not worth a file (`force` is for the shared prefix)."""
+        if (self._kv_key is None or "~" in name or not self.kv.enabled()
+                or (len(entry[0]) < MIN_TOKENS and not force)):
+            return
+        self._pending[name] = entry
+        self._pending.move_to_end(name)
+        if not self._flush_queued:
+            self._flush_queued = True
+            self._submit(self._flush_pending)
+
+    def _flush_pending(self):
+        """Background job: write one waiting cache, then queue itself again, so a chat
+        that wants the model waits for one write (a fraction of a second) at most."""
+        self._flush_queued = False
+        if self._pending:
+            name, (tokens, cache) = self._pending.popitem(last=False)
+            self._persist(name, tokens, cache)
+        if self._pending:
+            self._flush_queued = True
+            self._submit(self._flush_pending)
+
+    def _persist(self, name, tokens, cache):
+        if self._kv_key is None:
+            return
+        saved = self._on_disk.get(name)
+        if saved is not None and saved == tokens and self.kv.path(self._kv_key, name).exists():
+            return                      # the file already holds exactly this
+        try:
+            if self.kv.save(self._kv_key, name, tokens, cache):
+                self._on_disk[name] = tokens
+        except Exception:  # noqa: BLE001 - a cache that is not saved is only slower
+            log.exception("could not save the cache of %s", name)
+
+    def _persist_all(self):
+        """Write every cache in memory to disk now (before unloading, on shutdown)."""
+        if self._kv_key is None or not self.kv.enabled():
+            return
+        entries = list(self._pending.items()) + list(self._caches.items())
+        self._pending.clear()
+        for name, (tokens, cache) in entries:
+            if "~" not in name and (len(tokens) >= MIN_TOKENS or name.startswith("base-")):
+                self._persist(name, tokens, cache)
+        if self._base is not None:
+            self._persist(base_name(self._base[0]), *self._base)
 
     def _prefill(self, cache, tokens, should_stop, on_progress, offset=0, total=None):
         import mlx.core as mx
@@ -527,12 +685,20 @@ class Engine:
         b = self._boundary(tokens)
         if not b or b >= len(tokens) - 1:
             return None, 0
-        if self._base is not None and self._base[0] == tokens[:b]:
+        prefix = tokens[:b]
+        if self._base is not None and self._base[0] == prefix:
             return copy.deepcopy(self._base[1]), b
-        cache = make_prompt_cache(self.model)
-        self._prefill(cache, tokens[:b], should_stop, on_progress, 0, total)
-        self._base = (tokens[:b], copy.deepcopy(cache))
-        log.info("shared prefix ready: %d tokens", b)
+        name = base_name(prefix)
+        hit = self._load_saved(name, prefix, exact=True)
+        if hit is not None:
+            cache = hit[0]
+        else:
+            cache = make_prompt_cache(self.model)
+            self._prefill(cache, prefix, should_stop, on_progress, 0, total)
+        self._base = (prefix, copy.deepcopy(cache))
+        if hit is None:
+            self._queue_save(name, self._base, force=True)
+        log.info("shared prefix ready: %d tokens%s", b, " (from disk)" if hit else "")
         return cache, b
 
     def _warm(self, messages, tools, effort=None):
@@ -559,12 +725,17 @@ class Engine:
 
     def _trim_caches(self):
         while len(self._caches) > max(1, self.cfg.get("cached_sessions", 3)):
-            self._caches.popitem(last=False)
+            name, entry = self._caches.popitem(last=False)
+            self._queue_save(name, entry)
 
     def _sampler(self, opts, thinking):
         from mlx_lm.sample_utils import make_sampler
         if opts.get("temperature") is not None:
             return make_sampler(temp=opts["temperature"], top_p=0.9, top_k=20)
+        if self.sampling:   # what the model's makers recommend
+            s = self.sampling
+            return make_sampler(temp=s.get("temperature", 0.7), top_p=s.get("top_p", 0.0),
+                                top_k=s.get("top_k", 0), min_p=s.get("min_p", 0.0))
         if thinking:   # Qwen's recommended sampling settings
             return make_sampler(temp=0.6, top_p=0.95, top_k=20)
         return make_sampler(temp=0.7, top_p=0.8, top_k=20)
@@ -576,6 +747,7 @@ class Engine:
         self._ensure_model(download=True, should_stop=should_stop)
         thinking = bool(opts.get("thinking")) and self._ready_can_think()
         tokens = self._render(messages, tools, thinking, effort=opts.get("effort"))
+        self.opened = self._opens       # read by the caller's splitter as the text streams
         limit = self.cfg["max_context"]
         if opts.get("compact_at") and len(tokens) > opts["compact_at"]:
             raise NeedsCompaction(len(tokens))
@@ -600,11 +772,13 @@ class Engine:
         sampler = self._sampler(opts, thinking)
         max_tokens = min(opts.get("max_tokens") or self.cfg["max_tokens_per_step"],
                          limit - len(tokens))
-        budget = opts.get("think_budget") if thinking else None
+        force = self.dialect.force_answer
+        budget = opts.get("think_budget") if thinking and force and self._think_end is not None else None
 
         parts, ids = [], []
         ttft, last, stopped, forced, cut = None, None, False, False, False
         t_gen = None
+        looped, unchecked = 0, 0
         prompt = tokens[-1:]
         while True:
             in_thought = thinking and not forced and self._think_end not in ids
@@ -624,13 +798,21 @@ class Engine:
                 if should_stop():
                     stopped = True
                     break
+                unchecked += 1
+                if unchecked >= 32:
+                    unchecked = 0
+                    text = "".join(parts)
+                    if not self.dialect.in_tool_call(text):
+                        looped = loop_period(text)
+                        if looped:
+                            break
                 if in_thought:
                     if resp.token == self._think_end:
                         in_thought = False
                     elif budget and len(ids) - n_thought >= budget and resp.finish_reason is None:
                         restart = True
                         break
-            if not restart:
+            if not restart or looped:
                 break
             # the thought hit its budget: close it and let the model act
             shown = "".join(parts)
@@ -638,25 +820,32 @@ class Engine:
             if full.startswith(shown) and len(full) > len(shown):
                 parts.append(full[len(shown):])
                 on_text(full[len(shown):])
-            prompt = self.tok.encode(FORCE_ANSWER, add_special_tokens=False)
+            prompt = self.tok.encode(force, add_special_tokens=False)
             if len(ids) + len(prompt) >= max_tokens:
                 cut = True              # no room left to act; ids stay what the cache holds
                 break
             forced = True
-            parts.append(FORCE_ANSWER)
-            on_text(FORCE_ANSWER)
+            parts.append(force)
+            on_text(force)
             ids.extend(prompt)          # fed to the model by the next stream_generate
 
         gen_tokens = len(ids)
-        if not no_cache and last is not None:
+        if not no_cache and last is not None and not looped:
             # the cache now also holds the reply; the next step can often continue from it
             self._live = (session_id, tokens + ids, cache)
         gen_s = (time.perf_counter() - t_gen) if t_gen else 0.0
-        finish = None if stopped else "length" if cut else (last.finish_reason if last else None)
+        finish = (None if stopped else "repetition" if looped else "length" if cut
+                  else (last.finish_reason if last else None))
+        text = "".join(parts)
+        if looped:
+            log.warning("stopped a reply that kept repeating %d characters", looped)
+            text = cut_repeats(text, looped)
         return {
-            "text": "".join(parts),
+            "text": text,
             "finish_reason": finish,
             "stopped": stopped,
+            "opened": self.opened,
+            "dialect": self.dialect.name,
             "stats": {
                 "prompt_tokens": len(tokens),
                 "cached_tokens": cached,
@@ -717,9 +906,10 @@ class Engine:
         return self.can_think
 
 
-def model_capabilities(cfg, template) -> dict:
+def model_capabilities(cfg, template, dialect=None) -> dict:
     """What a model can do, read from its config and chat template. efforts: the
-    reasoning levels the template itself takes (Qwen4: off, low, high, xhigh), or None."""
+    reasoning levels the template itself takes (Qwen4: off, low, high, xhigh), or None;
+    a dialect may know them when the template does not list them (gpt-oss, Inkling)."""
     if not isinstance(cfg, dict):
         cfg = getattr(cfg, "__dict__", {}) or {}
     tmpl = template if isinstance(template, str) else ""
@@ -729,8 +919,44 @@ def model_capabilities(cfg, template) -> dict:
         found = re.findall(r"['\"](\w+)['\"]", m.group(1)) if m else []
         order = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
         efforts = sorted(set(found), key=lambda x: order.index(x) if x in order else 99) or None
-    return {"thinking": "enable_thinking" in tmpl or "<think>" in tmpl or bool(efforts),
-            "vision": "vision_config" in cfg, "efforts": efforts}
+    if efforts is None and dialect is not None and dialect.efforts:
+        efforts = list(dialect.efforts)
+    marker = getattr(dialect, "think_open", None) if dialect is not None and dialect is not dialects.QWEN else None
+    return {"thinking": "enable_thinking" in tmpl or "<think>" in tmpl or bool(efforts)
+            or bool(marker and marker in tmpl),
+            "vision": "vision_config" in cfg and (dialect is None or dialect is dialects.QWEN),
+            "efforts": efforts}
+
+
+def _sampling(path, dialect) -> dict | None:
+    """The sampling the model's makers recommend: the dialect's defaults, then what the
+    model's generation_config.json says. None for Qwen, which keeps its tuned settings."""
+    if dialect is dialects.QWEN:
+        return None
+    out = dict(SAMPLING.get(dialect.name, {"temperature": 0.6, "top_p": 0.9}))
+    try:
+        gen = json.loads((Path(path) / "generation_config.json").read_text())
+    except (OSError, ValueError, TypeError):
+        gen = {}
+    for key in ("temperature", "top_p", "top_k", "min_p"):
+        v = gen.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[key] = v
+    return out
+
+
+# Recommended sampling of each family (their model cards), used when the checkpoint has none.
+SAMPLING = {
+    "mistral": {"temperature": 0.15},
+    "deepseek": {"temperature": 0.6, "top_p": 0.95},
+    "gemma": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+    "harmony": {"temperature": 1.0},
+    "inkling": {"temperature": 1.0},
+    "glm": {"temperature": 1.0, "top_p": 0.95},
+    "llama": {"temperature": 0.6, "top_p": 0.9},
+    "hermes": {"temperature": 0.6, "top_p": 0.9},
+    "prompted": {"temperature": 0.6, "top_p": 0.9},
+}
 
 
 def _vision_runtime() -> bool:

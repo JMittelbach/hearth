@@ -153,6 +153,37 @@ class LabelsTest(unittest.TestCase):
 
 
 class MarkdownTest(unittest.TestCase):
+    STEPS = ("1. Install:\n   ```bash\n   pip install x\n\n   ```\n2. Run it:\n\n   It should pass.\n"
+             "3. Commit.\n\nAfter the list.\n")
+
+    def test_a_list_stays_one_block_across_blank_lines(self):
+        blocks, _ = split_blocks(self.STEPS, final=True)
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(blocks[0].startswith("1. Install:") and blocks[0].rstrip().endswith("3. Commit."))
+        self.assertEqual(blocks[1], "After the list.\n")
+        out = plain().markdown(self.STEPS)
+        self.assertIn("     It should pass.\n  3. Commit.", out)
+
+    def test_a_table_right_after_a_sentence_is_its_own_block(self):
+        blocks, _ = split_blocks("Here it is:\n| a | b |\n|---|---|\n| 1 | 2 |\n", final=True)
+        self.assertEqual(blocks, ["Here it is:\n", "| a | b |\n|---|---|\n| 1 | 2 |\n"])
+
+    def test_streamed_text_looks_like_the_whole_text(self):
+        r = plain()
+        text = "Intro:\n| a | b |\n|---|---|\n| x<br>y | 2 |\n\n" + self.STEPS + "- [x] done\n- [ ] open\n"
+        off, out, n = 0, "", 0
+        for end in range(1, len(text) + 1):
+            blocks, used = split_blocks(text[off:end])
+            for b in blocks:
+                out += r.markdown(b, first=n == 0)
+                n += 1
+            off += used
+        out += r.markdown(text[off:], first=n == 0) if text[off:].strip() else ""
+        self.assertEqual(out, r.markdown(text))
+        self.assertIn("x y", out)
+        self.assertIn("☑ done", out)
+        self.assertIn("☐ open", out)
+
     def test_split_blocks(self):
         blocks, used = split_blocks("One.\n\nTwo lines\nhere.\n\nunfinished")
         self.assertEqual(blocks, ["One.\n", "Two lines\nhere.\n"])
@@ -365,6 +396,82 @@ class MascotTest(unittest.TestCase):
         self.assertEqual(sprite, mascot.SPRITE)
         self.assertEqual(palette, mascot.PALETTE)
 
+    def test_web_ui_has_the_same_wizard_dragon_and_words(self):
+        import json
+        js = (Path(mascot.__file__).parent / "web" / "mascot.js").read_text()
+        block = js.split("const ART = ", 1)[1].split("\n  };\n", 1)[0] + "\n  }"
+        self.assertEqual(json.loads(block), json.loads(json.dumps(mascot.art())))
+
+
+class WizardTest(unittest.TestCase):
+    PAL = set(mascot.PALETTE) | set(mascot.ART_PALETTE) | {"."}
+
+    def test_every_frame_fits_the_canvas_and_the_palette(self):
+        w, h = mascot.CANVAS
+        for pose in mascot.WAND:
+            for sparkle in range(len(mascot.SPARKLES) + 1):
+                for flip in (False, True):
+                    for dy, lean in ((0, 0), (-1, 1), (-2, -1)):
+                        f = mascot.wizard_frame(pose, sparkle, flip, dy, lean, blink=dy == -1)
+                        self.assertEqual((len(f), {len(r) for r in f}), (h, {w}), pose)
+                        self.assertTrue(all(set(r) <= self.PAL for r in f), (pose, sparkle))
+        for name, d in mascot.DRAGON.items():
+            self.assertEqual({len(r) for r in d}, {22}, name)
+            self.assertEqual(len(d), 15, name)
+            self.assertTrue(all(set(r) <= self.PAL for r in d), name)
+        self.assertTrue(all(x >= 22 and c in self.PAL for x, _, c in mascot.FIRE))
+        self.assertEqual(set(mascot.ART_PALETTE), set(mascot.ART_PALETTE_LIGHT))
+
+    def test_at_rest_he_is_the_picture_everyone_knows(self):
+        f = mascot.wizard_frame("rest")
+        ox, oy = mascot.BODY_AT
+        for y, row in enumerate(mascot.SPRITE):
+            for x, ch in enumerate(row):
+                if ch != ".":
+                    self.assertEqual(f[y + oy][x + ox], ch, (x, y))
+        extra = {f[y][x] for y in range(len(f)) for x in range(len(f[0]))
+                 if f[y][x] != "." and not (0 <= y - oy < 16 and 0 <= x - ox < 16 and mascot.SPRITE[y - oy][x - ox] != ".")}
+        self.assertLessEqual(extra, {"o"})          # at most a closing outline
+        self.assertNotEqual(mascot.wizard_frame("up", 3), f)
+        self.assertEqual(mascot.wizard_frame("rest", flip=True), [r[::-1] for r in f])
+
+    def test_words_change_every_few_seconds(self):
+        t0 = 5000.0
+        first = mascot.fun_verb("think", t0, t0 + 0.5)
+        self.assertEqual(first, mascot.fun_verb("think", t0, t0 + mascot.VERB_SECONDS - 0.1))
+        self.assertNotEqual(first, mascot.fun_verb("think", t0, t0 + mascot.VERB_SECONDS + 0.1))
+        self.assertIn(first, mascot.VERBS["think"])
+        self.assertIn(mascot.fun_verb("write", t0, t0), mascot.VERBS["write"])
+        late = mascot.fun_verb("work", t0, t0 + 2 * mascot.VERB_SECONDS + 1, night=True)
+        self.assertIn(late, mascot.VERBS["night"])
+        self.assertIn(mascot.fun_verb("nonsense", t0, t0), mascot.VERBS["work"])
+
+    def test_special_days_and_their_hats(self):
+        import datetime as dt
+        days = {dt.date(2026, 12, 23): "xmas", dt.date(2026, 12, 27): None, dt.date(2026, 12, 31): "newyear",
+                dt.date(2027, 1, 1): "newyear", dt.date(2027, 2, 19): "birthday", dt.date(2027, 7, 4): None}
+        for d, want in days.items():
+            self.assertEqual(mascot.fun_day(d), want, d)
+        plain, pal = mascot.dressed(None, mascot.PALETTE)
+        self.assertEqual((plain, pal), (mascot.SPRITE, mascot.PALETTE))
+        art, pal = mascot.dressed("xmas", mascot.PALETTE)
+        self.assertEqual(art[7:], mascot.SPRITE[7:])            # only the hat changes
+        self.assertEqual(pal["1"], mascot.HATS["xmas"]["h"])
+        self.assertEqual(art[1][5], "4")
+        self.assertTrue(set("12345") & set("".join(art[:7])))
+        _, light = mascot.dressed("xmas", mascot.PALETTE_LIGHT, light=True)
+        self.assertNotEqual(light["5"], "#ffffff")
+        head = Renderer(Look(width=100, color="truecolor")).header("0.5.0", "m/X-4bit", "ask", "/tmp", None, day="xmas")
+        self.assertIn("214;59;59", head)                      # the red of the Santa hat
+        self.assertNotIn("214;59;59", Renderer(Look(width=100, color="truecolor")).header("0.5.0", "m/X-4bit", "ask", "/tmp", None))
+
+    def test_the_setting(self):
+        from kopernikus import config
+        self.assertIs(config.DEFAULTS["playful"], True)
+        self.assertIs(config.validate("playful", False), False)
+        with self.assertRaises(ValueError):
+            config.validate("playful", "maybe")
+
 
 @unittest.skipUnless(HAVE_PT, "prompt_toolkit is not installed")
 class AppTest(unittest.TestCase):
@@ -444,6 +551,38 @@ class AppTest(unittest.TestCase):
         with self.assertRaises(ApiError):
             asyncio.run(app.c_compact(""))
 
+    def test_rename(self):
+        import asyncio
+        app = self.make()
+        app.note = mock.Mock()
+        app.call = mock.AsyncMock(return_value={"id": "s1", "title": "Fix the login test"})
+        asyncio.run(app.c_rename("Fix the login test"))
+        app.call.assert_not_called()                      # the chat does not exist yet
+        app.sid = "s1"
+        asyncio.run(app.c_rename(""))
+        app.call.assert_not_called()
+        asyncio.run(app.c_rename('"Fix the   login test"'))
+        app.call.assert_called_once_with("PATCH", "/api/sessions/s1", {"title": "Fix the login test"})
+        self.assertEqual(app.chat.session["title"], "Fix the login test")
+        app.note.assert_called_with("Renamed the chat to “Fix the login test”.", "info")
+
+    def test_exit_or_quit_alone_ends_kop(self):
+        app = self.make()
+        app._task = mock.Mock()
+        app.command = mock.Mock(return_value="quit")
+        app.send = mock.Mock(return_value="send")
+        for word in ("exit", "quit", "  Exit  "):
+            app.buffer.text = word
+            app._submit()
+            app.command.assert_called_with("/quit")
+            self.assertEqual(app.buffer.text, "")
+        self.assertEqual(app.command.call_count, 3)
+        app.send.assert_not_called()
+        app.buffer.text = "exit the loop early when the list is empty"
+        app._submit()
+        app.send.assert_called_once()                      # in a sentence it is a message
+        self.assertEqual(app.command.call_count, 3)
+
     def test_dropped_image_paths(self):
         from kopernikus.tui import image_file
         d = Path(tempfile.mkdtemp())
@@ -455,6 +594,23 @@ class AppTest(unittest.TestCase):
         self.assertIsNone(image_file(str(d / "notes.txt")))
         self.assertIsNone(image_file("just some text"))
 
+    def test_dropped_files(self):
+        from kopernikus.tui import dropped_files
+        d = Path(tempfile.mkdtemp())
+        a, b = d / "results 2024.csv", d / "paper.pdf"
+        a.write_text("x,y\n")
+        b.write_bytes(b"%PDF-1.4")
+        self.assertEqual(dropped_files(f"{str(a).replace(' ', chr(92) + ' ')} {b}"), [a, b])
+        self.assertEqual(dropped_files(f"'{a}'\n'{b}'"), [a, b])
+        self.assertIsNone(dropped_files(f"look at {b}"))          # words, not just paths
+        self.assertIsNone(dropped_files("README.md"))              # typed names stay text
+        self.assertIsNone(dropped_files(str(d)))                   # a folder
+
+    def test_user_message_with_files(self):
+        out = ANSI.sub("", plain(80).user("", files=[{"name": "data.csv"}, {"name": "notes.pdf"}]))
+        self.assertIn("[2 attachments]", out)
+        self.assertIn("2 files · data.csv, notes.pdf", out)
+
     def test_git_branch_without_git(self):
         from kopernikus.tui import git_branch
         d = Path(tempfile.mkdtemp())
@@ -462,6 +618,41 @@ class AppTest(unittest.TestCase):
         (d / ".git" / "HEAD").write_text("ref: refs/heads/feature/x\n")
         (d / "sub").mkdir()
         self.assertEqual(git_branch(str(d / "sub")), "feature/x")
+
+
+@unittest.skipUnless(HAVE_PT, "prompt_toolkit is not installed")
+class PlayfulTuiTest(unittest.TestCase):
+    def make(self, server_cfg=None, width=100):
+        from kopernikus import tui
+        t = tui.TUI.__new__(tui.TUI)
+        t.server_cfg, t.cfg = server_cfg or {}, {}
+        t._dragon_turn, t._dragon_at, t._dragon_last = None, None, -1e9
+        t._width = lambda: width
+        return t
+
+    def test_the_dragon_comes_now_and_then(self):
+        from kopernikus import tui
+        with mock.patch.object(tui.random, "random", return_value=0.1):
+            t = self.make()
+            self.assertEqual(t._dragon(1000.0, 1001.0, 40), "")        # not in the first 40 seconds
+            at = t._dragon_at
+            self.assertGreaterEqual(at - 1000.0, 40)
+            self.assertIn("🐉", t._dragon(1000.0, at + 0.5, 40))
+            self.assertIn("🔥", t._dragon(1000.0, at + 2.0, 40))
+            self.assertEqual(t._dragon(1000.0, at + 4.5, 40), "")       # flown by
+            t._dragon(1100.0, 1101.0, 40)                               # the next turn: too soon again
+            self.assertIsNone(t._dragon_at)
+            narrow = self.make(width=50)
+            narrow._dragon(1000.0, 1001.0, 40)
+            self.assertEqual(narrow._dragon(1000.0, narrow._dragon_at + 1, 40), "")   # no room on the line
+        with mock.patch.object(tui.random, "random", return_value=0.9):
+            t = self.make()
+            t._dragon(1000.0, 1001.0, 40)
+            self.assertIsNone(t._dragon_at)                             # most turns go without
+
+    def test_off_in_settings(self):
+        self.assertTrue(self.make().playful())
+        self.assertFalse(self.make({"playful": False}).playful())
 
 
 if __name__ == "__main__":

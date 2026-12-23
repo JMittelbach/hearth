@@ -1,12 +1,15 @@
 """The model catalog and model downloads.
 
-The catalog lists models that work well with Kopernikus: Qwen models, whose tool-call
-format Kopernikus reads. Any other MLX model on Hugging Face can be downloaded by name.
+The catalog lists models whose chat format Kopernikus reads (dialects.py), from several
+families. For each one it works out what this computer can do with it (hardware.py):
+whether it fits into the memory a model may use, and about how fast it writes. Any other
+MLX model on Hugging Face can be downloaded by name.
 
 Each download runs in a child process (python -m kopernikus.models <repo>), so it can be
 stopped at any time. Hugging Face keeps what was already fetched, and the next download
 of the same model continues from there.
 """
+import importlib.util
 import json
 import math
 import os
@@ -20,26 +23,120 @@ import time
 from collections import deque
 from pathlib import Path
 
+from . import hardware
+
 PATTERNS = ["*.json", "*.safetensors", "*.jinja", "*.txt", "*.model", "*.tiktoken"]
 REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
 
-# size_gb: download size in GB (10^9 bytes), as Hugging Face lists it.
+# The families in the catalog, in the order they are shown: key -> (name, maker).
+FAMILIES = {
+    "qwen": ("Qwen", "Alibaba"),
+    "mistral": ("Mistral", "Mistral AI"),
+    "deepseek": ("DeepSeek", "DeepSeek"),
+    "inkling": ("Inkling", "Thinking Machines"),
+    "gemma": ("Gemma", "Google"),
+    "gpt-oss": ("gpt-oss", "OpenAI"),
+    "glm": ("GLM", "Z.ai"),
+    "nemotron": ("Nemotron", "NVIDIA"),
+    "granite": ("Granite", "IBM"),
+    "llama": ("Llama", "Meta"),
+}
+
+# What a model may need besides mlx-lm, and the module that must be there for it.
+RUNTIMES = {"vlm": "mlx_vlm", "audio": "mlx_audio"}
+
+
+def _model(repo, name, family, size_gb, params_b, active_b=None, *, bits=4, moe=None, thinking=False,
+           vision=False, tools="good", needs=(), text="", **flags) -> dict:
+    """A catalog entry.
+    size_gb: the download in GB (10^9 bytes), as Hugging Face lists it.
+    params_b: billions of parameters. active_b: those that work on each word, when that
+      is fewer: a mixture of experts (moe) reads only them, so it is fast for its size.
+    tools: good, or basic for models that manage simple tool calls but lose track in
+      long tasks.
+    needs: software besides mlx-lm (vlm: mlx-vlm, audio: mlx-audio).
+    vision: Kopernikus can show it images (so far only Qwen models)."""
+    return {"id": repo, "name": name, "family": family, "maker": FAMILIES[family][1], "bits": bits,
+            "size_gb": size_gb, "params_b": params_b, "active_b": active_b or params_b,
+            "moe": bool(active_b) if moe is None else moe, "thinking": thinking, "vision": vision,
+            "tools": tools, "needs": list(needs), "text": text, **flags}
+
+
 CATALOG = [
-    {"id": "mlx-community/Qwen3.5-2B-4bit", "name": "Qwen3.5 2B", "bits": 4, "size_gb": 1.8,
-     "vision": True, "thinking": True, "text": "The smallest. For computers with 8 GB of memory."},
-    {"id": "mlx-community/Qwen3.5-4B-4bit", "name": "Qwen3.5 4B", "bits": 4, "size_gb": 3.1,
-     "vision": True, "thinking": True, "text": "Small and quick, for simple tasks."},
-    {"id": "mlx-community/Qwen3.5-9B-4bit", "name": "Qwen3.5 9B", "bits": 4, "size_gb": 6.0,
-     "vision": True, "thinking": True, "text": "Fast and reliable with tools. The default.", "default": True},
-    {"id": "mlx-community/Qwen3.5-35B-A3B-4bit", "name": "Qwen3.5 35B-A3B", "bits": 4, "size_gb": 20.4,
-     "vision": True, "thinking": True,
-     "text": "Smarter and still quick: 3B of its 35B parameters work on each word."},
-    {"id": "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit", "name": "Qwen3 Coder 30B-A3B", "bits": 4,
-     "size_gb": 17.2, "vision": False, "thinking": False, "text": "Trained for code. Answers without thinking."},
-    {"id": "mlx-community/Qwen4-35B-A3B-3bit", "name": "Qwen4 35B-A3B", "bits": 3, "size_gb": 25.2,
-     "vision": True, "thinking": True, "text": "The newest Qwen, in 3 bit to fit 48 GB.", "new": True},
-    {"id": "mlx-community/Qwen4-35B-A3B-4bit", "name": "Qwen4 35B-A3B", "bits": 4, "size_gb": 32.2,
-     "vision": True, "thinking": True, "text": "The newest Qwen in 4 bit, for 64 GB and more.", "new": True},
+    # Qwen: the family Kopernikus is tested with most.
+    _model("mlx-community/Qwen3.5-2B-4bit", "Qwen3.5 2B", "qwen", 1.8, 2, thinking=True, vision=True,
+           tools="basic", text="The smallest. For computers with 8 GB of memory."),
+    _model("mlx-community/Qwen3.5-4B-4bit", "Qwen3.5 4B", "qwen", 3.1, 4, thinking=True, vision=True,
+           text="Small and quick, for simple tasks."),
+    _model("mlx-community/Qwen3.5-9B-4bit", "Qwen3.5 9B", "qwen", 6.0, 9, thinking=True, vision=True,
+           text="Fast and reliable with tools. The default.", default=True),
+    _model("mlx-community/Qwen3.6-27B-4bit", "Qwen3.6 27B", "qwen", 16.1, 27, thinking=True, vision=True,
+           text="Smart and careful, but slower: all 27B parameters work on each word."),
+    _model("mlx-community/Qwen3.6-35B-A3B-4bit", "Qwen3.6 35B-A3B", "qwen", 20.4, 35, 3, thinking=True,
+           vision=True, text="Smarter and still quick: 3B of its 35B parameters work on each word."),
+    _model("mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit", "Qwen3 Coder 30B-A3B", "qwen", 17.2, 30, 3,
+           text="Trained for code. Answers without thinking."),
+    _model("mlx-community/Qwen4-35B-A3B-3bit", "Qwen4 35B-A3B", "qwen", 25.2, 35, 3, bits=3, thinking=True,
+           vision=True, needs=("vlm",), text="The newest Qwen, in 3 bit to fit 48 GB.", new=True),
+    _model("mlx-community/Qwen4-35B-A3B-4bit", "Qwen4 35B-A3B", "qwen", 32.2, 35, 3, thinking=True,
+           vision=True, needs=("vlm",), text="The newest Qwen in 4 bit, for 64 GB and more.", new=True),
+    _model("mlx-community/Qwen3.5-122B-A10B-4bit", "Qwen3.5 122B-A10B", "qwen", 69.6, 122, 10, thinking=True,
+           vision=True, text="Large and capable: 10B of its 122B parameters work on each word."),
+    # Mistral
+    _model("mlx-community/Ministral-3-3B-Instruct-2512-4bit", "Ministral 3 3B", "mistral", 2.8, 3,
+           tools="basic", text="Mistral's smallest, quick on small computers."),
+    _model("mlx-community/Ministral-3-8B-Instruct-2512-4bit", "Ministral 3 8B", "mistral", 5.6, 8,
+           text="A small and quick Mistral model."),
+    _model("mlx-community/Ministral-3-14B-Instruct-2512-4bit", "Ministral 3 14B", "mistral", 8.5, 14,
+           text="Mistral's middle size: a good balance of speed and skill."),
+    _model("mlx-community/Ministral-3-14B-Reasoning-2512-4bit", "Ministral 3 14B Reasoning", "mistral", 8.5, 14,
+           thinking=True, text="Thinks before it answers: better at hard problems, slower to reply."),
+    _model("mlx-community/Devstral-Small-2-24B-Instruct-2512-4bit", "Devstral Small 2 24B", "mistral", 15.1, 24,
+           text="Mistral's model for coding agents. Careful, a bit slower."),
+    _model("mlx-community/Mistral-Small-4-119B-2603-4bit", "Mistral Small 4 119B", "mistral", 67.8, 119, 6.5,
+           thinking=True, text="Mistral's large model: 6.5B of its 119B parameters work on each word."),
+    # DeepSeek
+    _model("mlx-community/DeepSeek-R1-0528-Qwen3-8B-4bit", "DeepSeek R1 8B", "deepseek", 4.6, 8, thinking=True,
+           text="DeepSeek R1's reasoning, taught to an 8B Qwen3 model. Thinks long before it answers."),
+    # Inkling
+    _model("lmstudio-community/Inkling-2-Mini-MLX-4bit", "Inkling 2 Mini", "inkling", 17.3, 26, 2.5,
+           thinking=True, needs=("vlm", "audio"), new=True,
+           text="Thinking Machines' compact model: 2.5B of its 26B parameters work on each word."),
+    # Gemma: E2B and E4B keep most of their parameters in tables that are read a little at a time.
+    _model("mlx-community/gemma-4-e2b-it-4bit", "Gemma 4 E2B", "gemma", 3.6, 5, 2, moe=False, thinking=True,
+           tools="basic", text="Google's smallest, for small computers."),
+    _model("mlx-community/gemma-4-e4b-it-4bit", "Gemma 4 E4B", "gemma", 5.2, 8, 4, moe=False, thinking=True,
+           text="Small and quick, from Google."),
+    _model("mlx-community/gemma-4-12B-it-4bit", "Gemma 4 12B", "gemma", 6.8, 12, thinking=True,
+           text="Google's middle size."),
+    _model("mlx-community/gemma-4-26b-a4b-it-4bit", "Gemma 4 26B-A4B", "gemma", 15.4, 26, 4, thinking=True,
+           text="Smart and quick: 4B of its 26B parameters work on each word."),
+    _model("mlx-community/gemma-4-31b-it-4bit", "Gemma 4 31B", "gemma", 18.4, 31, thinking=True,
+           text="Google's largest open model. Careful and slower."),
+    # gpt-oss
+    _model("mlx-community/gpt-oss-20b-MXFP4-Q8", "gpt-oss 20B", "gpt-oss", 12.1, 21, 3.6, thinking=True,
+           text="OpenAI's open model. Quick, and it thinks as much as you ask."),
+    _model("mlx-community/gpt-oss-120b-MXFP4-Q8", "gpt-oss 120B", "gpt-oss", 63.4, 117, 5.1, thinking=True,
+           text="OpenAI's large open model: 5B of its 117B parameters work on each word."),
+    # GLM
+    _model("mlx-community/GLM-4.7-Flash-4bit", "GLM-4.7 Flash", "glm", 16.9, 30, 3, thinking=True,
+           text="Z.ai's quick model, strong at code: 3B of its 30B parameters work on each word."),
+    # Nemotron
+    _model("mlx-community/NVIDIA-Nemotron-3-Nano-4B-4bit", "Nemotron 3 Nano 4B", "nemotron", 2.3, 4,
+           thinking=True, tools="basic", text="NVIDIA's small model, quick on small computers."),
+    _model("mlx-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit", "Nemotron 3.5 Lightning 30B-A3B",
+           "nemotron", 17.8, 30, 3, thinking=True,
+           text="NVIDIA's quick model: 3B of its 30B parameters work on each word."),
+    # Granite
+    _model("mlx-community/granite-4.1-8b-4bit", "Granite 4.1 8B", "granite", 5.3, 8,
+           text="IBM's compact model for everyday tasks."),
+    _model("mlx-community/granite-4.1-30b-4bit", "Granite 4.1 30B", "granite", 18.1, 30,
+           text="IBM's larger model. Careful and slower."),
+    # Llama
+    _model("mlx-community/Meta-Llama-3.1-8B-Instruct-4bit", "Llama 3.1 8B", "llama", 4.5, 8, tools="basic",
+           text="Meta's well-known small model. Calls one tool at a time."),
+    _model("mlx-community/Llama-3.3-70B-Instruct-4bit", "Llama 3.3 70B", "llama", 39.7, 70,
+           text="Meta's large model. Slow: all 70B parameters work on each word."),
 ]
 
 
@@ -47,10 +144,24 @@ CATALOG = [
 
 def memory_gb() -> float:
     """Installed memory in GB as computers are sold (2^30 bytes): 48.0 on a 48 GB Mac."""
+    mem = hardware.memory_gb()
+    if mem:
+        return mem
     try:
         return round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30, 1)
     except (ValueError, OSError, AttributeError):
         return 0.0
+
+
+def budget_for(mem_gb: float | None = None) -> float:
+    """GB a model may use: on this computer (None, or its own memory size) what Metal or
+    the GPU allows; on a computer with mem_gb of memory, the usual share of it."""
+    hw = hardware.info()
+    if mem_gb is None or (hw.get("memory_gb") and abs(mem_gb - hw["memory_gb"]) < 0.5):
+        return hw.get("model_gb") or 0.0
+    if not mem_gb or mem_gb <= 0:
+        return 0.0
+    return round(mem_gb * (0.75 if mem_gb >= 36 else 2 / 3), 1)
 
 
 def hub_cache() -> Path:
@@ -73,57 +184,135 @@ def need_gb(size_gb: float) -> int:
     return math.ceil(size_gb * 1e9 / 2 ** 30 * 1.15 + 2.5)
 
 
-def fit(size_gb: float, mem_gb: float) -> str:
+def fit(size_gb: float, mem_gb: float | None = None, budget_gb: float | None = None) -> str:
     """fits | tight (runs, but the computer may slow down) | too_big | unknown.
-    The GPU may use about three quarters of the memory."""
-    if not mem_gb or not size_gb:
+    Measured against the memory a model may use (budget_gb, else budget_for(mem_gb)):
+    about three quarters of the memory on a Mac, the GPU's own memory on an NVIDIA card."""
+    budget = budget_for(mem_gb) if budget_gb is None else budget_gb
+    if not budget or not size_gb:
         return "unknown"
     need = size_gb * 1e9 / 2 ** 30 * 1.15 + 2.5
-    if need <= mem_gb * 0.75:
+    if need <= budget * 0.92:
         return "fits"
-    if need <= mem_gb * 0.9:
+    if need <= budget * 1.1:
         return "tight"
     return "too_big"
 
 
-def recommended(mem_gb: float) -> str:
-    """The default model if it fits, otherwise the largest catalog model that does."""
+def speed(m: dict, hw: dict | None = None) -> int | None:
+    """About how many tokens per second a model writes here. Writing a token reads every
+    weight that works on it once, so memory bandwidth sets the pace; a mixture of experts
+    reads only its active part, with some overhead for choosing the experts."""
+    hw = hardware.info() if hw is None else hw
+    bandwidth, size = hw.get("bandwidth_gbs"), m.get("size_gb")
+    if not bandwidth or not size:
+        return None
+    params = m.get("params_b") or 1
+    read = size * min(1.0, (m.get("active_b") or params) / params)
+    return round((0.4 if m.get("moe") else 0.65) * bandwidth / max(read, 0.3))
+
+
+SPEEDS = {"fast": "Fast", "ok": "Medium speed", "slow": "Slow"}
+
+
+def speed_word(tps: int | None) -> str | None:
+    """fast (25 tokens/s and more), ok (12 and more), slow, or None when unknown."""
+    if not tps:
+        return None
+    return "fast" if tps >= 25 else "ok" if tps >= 12 else "slow"
+
+
+def missing(m: dict) -> list:
+    """What the installed Kopernikus lacks to run this model (kop update installs it)."""
+    return [n for n in m.get("needs") or () if importlib.util.find_spec(RUNTIMES.get(n, n)) is None]
+
+
+def recommended(mem_gb: float | None = None) -> str:
+    """The default model if it fits, otherwise the largest model that fits, Qwen first."""
+    budget = budget_for(mem_gb)
     default = next(m for m in CATALOG if m.get("default"))
-    if not mem_gb or fit(default["size_gb"], mem_gb) == "fits":
+    if not budget or fit(default["size_gb"], budget_gb=budget) == "fits":
         return default["id"]
-    ok = [m for m in CATALOG if fit(m["size_gb"], mem_gb) == "fits"]
-    return max(ok, key=lambda m: m["size_gb"])["id"] if ok else CATALOG[0]["id"]
+    ok = [m for m in CATALOG if not missing(m) and fit(m["size_gb"], budget_gb=budget) == "fits"]
+    pool = [m for m in ok if m["family"] == "qwen"] or ok
+    if pool:
+        return max(pool, key=lambda m: m["size_gb"])["id"]
+    return min(CATALOG, key=lambda m: m["size_gb"])["id"]
+
+
+def smarter(view: list, rec: str | None = None) -> str | None:
+    """The smartest model that still runs well here (it fits, is quick enough and good
+    with tools), when that is a bigger one than the recommended model."""
+    ok = [m for m in view if m.get("fit") == "fits" and not m.get("update") and m.get("tools") == "good"
+          and m.get("speed") in ("fast", "ok")]
+    if not ok:
+        return None
+    best = max(ok, key=lambda m: (m["params_b"], bool(m.get("new")), m["size_gb"]))
+    base = next((m for m in view if m["id"] == rec), None)
+    if base is not None and best["params_b"] <= base.get("params_b", 0):
+        return None
+    return best["id"]
 
 
 def _key(s: str) -> str:
     return re.sub(r"[\s_.-]", "", s.lower())
 
 
+def _words(text: str) -> list:
+    return [k for k in (_key(w) for w in re.split(r"[\s_/-]+", text or "")) if k]
+
+
+def _choose(hits: list, budget: float, hw: dict) -> dict:
+    """Of several catalog models: one that fits, is not slow and is the largest, the
+    earlier family first; else one that is tight; else the smallest."""
+    def rank(m):
+        return (not missing(m), (speed(m, hw) or 99) >= 12, -list(FAMILIES).index(m["family"]),
+                m["params_b"], m["size_gb"])
+    for want in (("fits", "unknown"), ("tight",)):
+        ok = [m for m in hits if fit(m["size_gb"], budget_gb=budget) in want]
+        if ok:
+            return max(ok, key=rank)
+    return min(hits, key=lambda m: m["size_gb"])
+
+
 def resolve(name: str, mem_gb: float | None = None) -> str:
-    """A Hugging Face name, or a catalog model by a short name such as "qwen4" or "9b".
-    Several matches: the default model, else the largest one that fits this computer."""
+    """A Hugging Face name, or a catalog model by a short name such as "qwen4", "9b",
+    "mistral" or "gemma". Several matches: the default model, else the best one for this
+    computer (see _choose)."""
     name = (name or "").strip()
     if not name:
         raise ValueError("Give a model name, such as qwen4 or mlx-community/Qwen3.5-9B-4bit.")
     if REPO_RE.match(name) or (name.startswith(("/", ".", "~")) and Path(name).expanduser().is_dir()):
         return name
-    words = [_key(w) for w in re.split(r"[\s_-]+", name) if _key(w)]
+    words = _words(name)
 
-    def match(text):
-        return [m for m in CATALOG if words and all(w in _key(text(m)) for w in words)]
+    def family(m):
+        # "mistral", "gemma", "google", "gpt-oss": every model of the family
+        return _key(name) in {_key(m["family"]), _key(FAMILIES[m["family"]][0]), _key(m["maker"])}
 
-    # The display names first: "4b" is Qwen3.5 4B, not every name that ends in 4bit.
-    hits = match(lambda m: m["name"]) or match(lambda m: m["name"] + m["id"].split("/")[-1])
+    def by_words(m, wide=False):
+        # Each word starts a word of the name (also of the family and maker, when wide):
+        # "4b" is Qwen3.5 4B, not Gemma 4 E4B.
+        mine = _words(" ".join((m["name"], FAMILIES[m["family"]][0], m["maker"]) if wide else (m["name"],)))
+        return all(any(t.startswith(w) for t in mine) for w in words)
+
+    def by_text(m):
+        text = _key(m["name"] + m["id"].split("/")[-1] + FAMILIES[m["family"]][0] + m["maker"])
+        return all(w in text for w in words)
+
+    hits = []
+    for test in (family, by_words, lambda m: by_words(m, wide=True), by_text):
+        hits = [m for m in CATALOG if words and test(m)]
+        if hits:
+            break
     if not hits:
-        names = ", ".join(sorted({m["name"].split()[0].lower() for m in CATALOG}))
+        names = ", ".join(v[0].lower() for v in FAMILIES.values())
         raise ValueError(f"Unknown model {name!r}. Give a Hugging Face name such as "
                          f"mlx-community/Qwen3.5-9B-4bit, or a short name ({names}, 9b, ...).")
     for m in hits:
         if m.get("default"):
             return m["id"]
-    mem = memory_gb() if mem_gb is None else mem_gb
-    ok = [m for m in hits if fit(m["size_gb"], mem) in ("fits", "unknown")]
-    return max(ok, key=lambda m: m["size_gb"])["id"] if ok else hits[0]["id"]
+    return _choose(hits, budget_for(mem_gb), hardware.info())["id"]
 
 
 def entry(repo: str) -> dict | None:
@@ -251,12 +440,30 @@ def delete(repo: str) -> float:
     return round(freed / 1e9, 1)
 
 
-def catalog_view(installed: set, mem_gb: float) -> list:
+def catalog_view(installed: set, mem_gb: float | None = None, hw: dict | None = None) -> list:
+    """The catalog for this computer: what fits, how fast it writes, what is downloaded."""
+    hw = hardware.info() if hw is None else hw
+    budget = budget_for(mem_gb)
+    runs = hw.get("supported", True)
     out = []
     for m in CATALOG:
-        out.append({**m, "installed": m["id"] in installed, "partial": m["id"] not in installed and partial(m["id"]),
-                    "fit": fit(m["size_gb"], mem_gb), "need_gb": need_gb(m["size_gb"])})
+        tps = speed(m, hw) if runs else None
+        out.append({**m, "family_name": FAMILIES[m["family"]][0], "installed": m["id"] in installed,
+                    "partial": m["id"] not in installed and partial(m["id"]),
+                    "fit": fit(m["size_gb"], budget_gb=budget) if runs else "unknown",
+                    "need_gb": need_gb(m["size_gb"]), "tps": tps, "speed": speed_word(tps),
+                    "update": bool(missing(m))})
     return out
+
+
+def overview(installed: set, mem_gb: float | None = None) -> dict:
+    """What /api/models adds about the catalog: this computer, the catalog for it, the
+    families and the picks (where to start, and a smarter model that still runs well)."""
+    hw = hardware.info()
+    view = catalog_view(installed, mem_gb, hw)
+    rec = recommended(mem_gb)
+    return {"hardware": hw, "catalog": view, "recommended": rec, "smarter": smarter(view, rec),
+            "families": [{"id": k, "name": v[0], "maker": v[1]} for k, v in FAMILIES.items()]}
 
 
 # ---------------------------------------------------------------- downloads

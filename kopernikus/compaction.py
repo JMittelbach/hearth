@@ -20,7 +20,7 @@ faithful first:
 import json
 import re
 
-from .streamparse import parse_tool_calls, split_output
+from . import dialects
 
 STUB = "[Output removed to save context: {call}. Run the tool again if you need it.]"
 KEEP_SMALL = 80          # tool outputs up to this many tokens are never worth clearing
@@ -67,10 +67,11 @@ def strip_think(content: str) -> str:
     return re.sub(r"<think>.*?</think>\s*", "", content, flags=re.S)
 
 
-def calls_of(raw: str) -> list:
+def calls_of(raw: str, dialect=None) -> list:
     """Tool calls in a raw assistant output, in order."""
-    parts = split_output(raw, "</think>" in raw)
-    return parse_tool_calls(parts["tool"]) if parts["tool"] else []
+    d = dialect or dialects.QWEN
+    parts = d.split(raw)
+    return d.parse(parts["tool"]) if parts["tool"] else []
 
 
 def annotate(messages: list) -> dict:
@@ -78,7 +79,7 @@ def annotate(messages: list) -> dict:
     out, pending = {}, []
     for i, m in enumerate(messages):
         if m["role"] == "assistant":
-            pending = calls_of(m.get("content") or "")
+            pending = calls_of(m.get("content") or "", dialects.for_message(m))
         elif m["role"] == "tool":
             if m.get("tool"):
                 out[i] = (m["tool"], m.get("args") or {})
@@ -141,8 +142,9 @@ def clear_outputs(messages: list, count, total: int, target: int, keep_recent: i
     # old reasoning first: cheap to lose, and Qwen's template drops it anyway
     for i in range(1, last_user):
         m = msgs[i]
-        if m["role"] == "assistant" and "</think>" in (m.get("content") or ""):
-            new = strip_think(m["content"])
+        d = dialects.for_message(m)
+        if m["role"] == "assistant" and d.think_close and d.think_close in (m.get("content") or ""):
+            new = strip_think(m["content"]) if d is dialects.QWEN else d.strip_thinking(m["content"])
             total -= count(m["content"]) - count(new)
             m["content"] = new
 
@@ -198,7 +200,7 @@ def fallback_summary(messages: list) -> str:
             if p and p not in files:
                 files.append(p)
         elif m["role"] == "assistant":
-            text = split_output(m.get("content") or "", "</think>" in (m.get("content") or ""))["text"]
+            text = dialects.for_message(m).split(m.get("content") or "")["text"]
             if text.strip():
                 last = text.strip()
     out = "## User requests\n" + ("\n".join(requests[-12:]) or "- (none)")
@@ -208,10 +210,12 @@ def fallback_summary(messages: list) -> str:
     return out
 
 
-def clean_summary(raw: str) -> str:
-    """The summary text from a raw model output, without reasoning or tool calls."""
-    parts = split_output(raw, "</think>" in raw)
-    return parts["text"].strip()
+def clean_summary(res) -> str:
+    """The summary text from a model output (an Engine.generate result, or its raw text),
+    without reasoning or tool calls."""
+    if isinstance(res, str):
+        res = {"text": res}
+    return dialects.split_result(res)["text"].strip()
 
 
 def rebuild(messages: list, summary: str, count, keep_tail: int) -> list:

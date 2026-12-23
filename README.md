@@ -86,16 +86,20 @@ app of its own; in Chrome, *Install page as app* does the same.
 
 **In the terminal**, run `kop` in your project folder, or `kop "fix the failing test"`
 to start with a request. Type `/` for commands such as `/model`, `/effort`, `/mode`,
-`/resume`, `/diff` and `/commit`. `kop exec "…"` runs one request without the chat UI
-and prints the answer, for scripts.
+`/resume`, `/rename`, `/diff` and `/commit`; type `exit` or press `Ctrl+D` to leave.
+`kop exec "…"` runs one request without the chat UI and prints the answer, for scripts.
 
 ![Kopernikus in the terminal: tool steps as compact lines (read calc.py, ran the tests, the assertion error), the model's explanation, and an approval box asking "Apply this edit?" with the diff and the options Yes, Yes allow all edits in this chat, and No and tell Kopernikus what to do instead](docs/assets/terminal.png)
 
 While Kopernikus works, press Enter to queue a follow-up; it is sent when the turn
 ends. `⌘Enter` in the browser (`Ctrl+Enter` on Linux) or `Alt+Enter` in the terminal
-hands it to Kopernikus at its next step instead. `Esc` stops the turn. Paste a
-screenshot or drop an image into the composer (`Ctrl+V` in the terminal), and the
-model looks at it.
+hands it to Kopernikus at its next step instead. `Esc` stops the turn.
+
+Drop images and files on the chat, or paste them (`Ctrl+V` in the terminal, where you
+can also drag a file in). The model looks at images and reads text, code, CSV, PDF,
+Word, Excel, PowerPoint and notebook files, up to 50 MB each. Files from the project
+(dragged from the explorer, from VS Code or into the terminal) are mentioned by their
+path instead of copied.
 
 ### Approvals and the sandbox
 
@@ -132,11 +136,21 @@ starts right away. If a single long turn fills the window, the same happens on t
 spot. `/compact` or *Compact now* does it by hand. The window size (16k to 128k tokens)
 is a setting: larger windows need more memory and get slower when full.
 
+### Chats and storage
+
+Chats are saved while Kopernikus works and are written so that a crash or a power cut
+never leaves a broken file. They are stored compressed, so a long chat takes a tenth of
+its size or less. Double-click a chat's title to rename it (`/rename` in the terminal);
+the trash icon deletes it together with its images and files. *Settings → Storage*
+shows what takes up space (chats, attached files, the speed cache, models and logs),
+lists the largest chats to open or delete, and sets the size of the speed cache.
+
 ### Reasoning effort
 
-Models that can think, such as Qwen3.5 and Qwen4, get an effort setting in the model
-menu: off, low, medium or high. Kopernikus detects whether a model can think and shows
-the setting only then; for Qwen4 it uses the model's own effort levels. The thinking stays folded into one line you can open.
+Models that can think, such as Qwen3.5, Qwen4, gpt-oss, Gemma 4 and Inkling 2, get an
+effort setting in the model menu: off, low, medium or high. Kopernikus detects whether a
+model can think and shows the setting only then; for models with their own effort levels
+(Qwen4, gpt-oss, Inkling 2) it uses those. The thinking stays folded into one line you can open.
 
 ### Agents
 
@@ -147,6 +161,12 @@ how much the agent may do without asking. Every run is a chat you can open and
 continue. The badge shows runs waiting for your approval, and a notification tells
 you when a run finishes.
 
+For research projects, the *Reproducibility check* template reviews a project like a
+careful co-author: random seeds, absolute paths, pinned software, multiple testing and
+data that is dropped without a reason. It recomputes the main numbers, compares them with
+the README and the result files, and writes its findings to `REPRODUCIBILITY.md`
+without changing anything else.
+
 ### Source control
 
 The source control panel lists changed files with their diffs. Check the files you
@@ -154,35 +174,104 @@ want, let the model write the commit message from the diff, and commit. Pull, pu
 branches are there too. New chats get a short title from the model, so the chat list
 reads like a history of your work.
 
+### Editor, terminal, PDF and LaTeX
+
+In the browser, files open beside the chat in tabs, as in VS Code (which has its own
+editor, so the VS Code view leaves this out). One click shows a file in a preview tab
+that the next file replaces; a double click keeps it open. The editor colors the code,
+saves with `⌘S` (`Ctrl+S` on Linux) and asks before it overwrites a file that changed
+on disk. PDFs and pictures open in a viewer.
+
+- **Markdown**: Code, Split or Preview. With *Auto* on, the preview follows your
+  typing; with it off, the preview changes when you save or press *Render*.
+- **LaTeX**: *Compile* (`⌘Enter`) shows the PDF beside the code and the errors with
+  their lines; *Auto* compiles after every save. Kopernikus uses whichever of latexmk,
+  pdflatex, XeLaTeX, LuaLaTeX or Tectonic is installed. On a Mac,
+  `brew install tectonic` is the small option; it downloads the LaTeX packages it needs
+  the first time. `% !TEX root = main.tex` in a chapter compiles the main file, and
+  `% !TEX program = xelatex` picks the engine.
+- **Terminal**: ``Ctrl+` `` opens a terminal at the bottom, in the project folder, with
+  your login shell. Several can run side by side, and they keep running when you
+  reload the page. *Settings → Editor and terminal* sets the shell and the font size.
+
+### Playful Kopernikus
+
+![Animated pixel art: the Kopernikus astronomer waves his wand while the status line beside him says what he is doing in his own words, such as Heliocentrizing, Stargazing, Doing the moonwalk, Conjuring and Inking the star chart; once he dances, and a small green dragon flies across the starry sky and breathes a puff of fire](docs/assets/working.svg)
+
+While Kopernikus works, the astronomer waves his wand and the status line says what he
+is doing in his own words: *Stargazing…* while the model thinks, *Inking the star
+chart…* while it writes, *Conjuring…* while a tool runs. Point at the words to see the
+plain status. Now and then he dances, and on a long task his dragon may fly by. On some
+days he dresses up, and a few more surprises are hidden in the app. The terminal has
+the words too. *Settings → Appearance → Playful Kopernikus* turns all of this off, and
+when your computer is set to reduce motion, he keeps still.
+
 ## Models
 
-![Pixel art: model cards for Qwen3.5 9B (in use, the default), Qwen4 35B-A3B (new, downloading at 60 percent), Qwen3.5 35B-A3B, Qwen3 Coder 30B-A3B, Qwen3.5 4B and 2B, each with its download size and the memory it needs; next to them a terminal runs kop pull qwen4 with a pixel progress bar](docs/assets/models.svg)
+![Pixel art: model cards for Qwen3.5 9B (in use, the default), Qwen4 35B-A3B (new, downloading at 60 percent), Devstral Small 2 24B by Mistral AI, Gemma 4 26B-A4B by Google, DeepSeek R1 8B and gpt-oss 20B by OpenAI, each with its download size and the memory it needs; next to them a terminal runs kop pull qwen4 with a pixel progress bar](docs/assets/models.svg)
 
-Open the model menu in the composer and choose **Get more models**: Kopernikus lists
-the models that work well with it, shows which ones fit your computer, and downloads
-the one you pick with a progress bar. You can stop a download and continue it later,
-keep working while it runs, and delete models you no longer need. In the terminal,
-`/model` lists and downloads them too, and so does `kop pull`:
+Open the model menu in the composer and choose **Get more models**. Kopernikus looks at
+your computer first: the chip and its GPU, the memory and how much of it a model may
+use, and how fast that memory is. Then it sorts the catalog into *Runs well here*,
+*Runs, but tight here* and *Too big for this computer*, estimates how fast each model
+writes here, and suggests where to start and a smarter model that is still quick.
+Filter by family to see only the Mistral, Gemma or DeepSeek models. A download shows a
+progress bar; you can stop it and continue later, keep working while it runs, and delete
+models you no longer need. In the terminal, `/model` lists and downloads them too, and so
+do `kop models` and `kop pull`:
 
 ```bash
+kop models             # what fits this computer, how fast it runs, what is downloaded
 kop pull qwen4         # download Qwen4 35B-A3B, the version that fits this computer
+kop pull mistral       # the Mistral model that suits this computer best
 kop pull qwen4 --use   # ... and switch to it
-kop models             # what fits this computer and what is downloaded
 ```
 
-| Model | `kop pull` | Download | Memory |
-|---|---|---|---|
-| Qwen3.5 2B | `2b` | 1.8 GB | 8 GB |
-| Qwen3.5 4B | `4b` | 3.1 GB | 8 GB |
-| **Qwen3.5 9B**, the default | `9b` | 6.0 GB | 16 GB |
-| Qwen3 Coder 30B-A3B | `coder` | 17.2 GB | 32 GB |
-| Qwen3.5 35B-A3B | `qwen3.5-35b` | 20.4 GB | 36 GB |
-| Qwen4 35B-A3B, 3 bit (new) | `qwen4-3bit` | 25.2 GB | 48 GB |
-| Qwen4 35B-A3B, 4 bit (new) | `qwen4-4bit` | 32.2 GB | 64 GB |
+| Model | By | `kop pull` | Download | Memory |
+|---|---|---|---|---|
+| Qwen3.5 2B | Alibaba | `2b` | 1.8 GB | 8 GB |
+| Qwen3.5 4B | Alibaba | `4b` | 3.1 GB | 16 GB |
+| **Qwen3.5 9B**, the default | Alibaba | `9b` | 6.0 GB | 16 GB |
+| Qwen3.6 27B | Alibaba | `27b` | 16.1 GB | 36 GB |
+| Qwen3.6 35B-A3B | Alibaba | `qwen3.6-35b` | 20.4 GB | 36 GB |
+| Qwen3 Coder 30B-A3B | Alibaba | `coder` | 17.2 GB | 36 GB |
+| Qwen4 35B-A3B, 3 bit (new) | Alibaba | `qwen4-3bit` | 25.2 GB | 48 GB |
+| Qwen4 35B-A3B, 4 bit (new) | Alibaba | `qwen4-4bit` | 32.2 GB | 64 GB |
+| Qwen3.5 122B-A10B | Alibaba | `122b` | 69.6 GB | 128 GB |
+| Ministral 3 3B | Mistral AI | `ministral-3b` | 2.8 GB | 16 GB |
+| Ministral 3 8B | Mistral AI | `ministral-8b` | 5.6 GB | 16 GB |
+| Ministral 3 14B | Mistral AI | `ministral-14b` | 8.5 GB | 24 GB |
+| Ministral 3 14B Reasoning | Mistral AI | `reasoning` | 8.5 GB | 24 GB |
+| Devstral Small 2 24B | Mistral AI | `devstral` | 15.1 GB | 32 GB |
+| Mistral Small 4 119B | Mistral AI | `mistral-small` | 67.8 GB | 128 GB |
+| DeepSeek R1 8B | DeepSeek | `deepseek` | 4.6 GB | 16 GB |
+| Inkling 2 Mini (new) | Thinking Machines | `inkling` | 17.3 GB | 36 GB |
+| Gemma 4 E2B | Google | `e2b` | 3.6 GB | 16 GB |
+| Gemma 4 E4B | Google | `e4b` | 5.2 GB | 16 GB |
+| Gemma 4 12B | Google | `gemma-12b` | 6.8 GB | 16 GB |
+| Gemma 4 26B-A4B | Google | `gemma-26b` | 15.4 GB | 32 GB |
+| Gemma 4 31B | Google | `gemma-31b` | 18.4 GB | 36 GB |
+| gpt-oss 20B | OpenAI | `gpt-oss-20b` | 12.1 GB | 32 GB |
+| gpt-oss 120B | OpenAI | `gpt-oss-120b` | 63.4 GB | 128 GB |
+| GLM-4.7 Flash | Z.ai | `glm` | 16.9 GB | 36 GB |
+| Nemotron 3 Nano 4B | NVIDIA | `nemotron-nano` | 2.3 GB | 16 GB |
+| Nemotron 3.5 Lightning 30B-A3B | NVIDIA | `lightning` | 17.8 GB | 36 GB |
+| Granite 4.1 8B | IBM | `granite-8b` | 5.3 GB | 16 GB |
+| Granite 4.1 30B | IBM | `granite-30b` | 18.1 GB | 36 GB |
+| Llama 3.1 8B | Meta | `llama-8b` | 4.5 GB | 16 GB |
+| Llama 3.3 70B | Meta | `llama-70b` | 39.7 GB | 96 GB |
 
-*Memory* is what a computer should have for the model to run well. Any other MLX model
-on Hugging Face works by its name, such as `kop pull mlx-community/<model>`; Qwen models
-use the tools most reliably.
+*Memory* is what a computer should have for the model to run well: on a Mac a model may
+use about three quarters of the memory, with an NVIDIA card the card's own memory counts.
+Names like *35B-A3B* mean that 3 of the 35 billion parameters work on each word, which
+makes these models fast for their size.
+
+Each family writes its thoughts and tool calls in its own format, and Kopernikus reads
+them all. Qwen models are the ones tested most with Kopernikus; the formats of the other
+families were checked with their real chat templates. Images work with Qwen models.
+Qwen4 and Inkling 2 run on mlx-vlm, and Inkling 2 also uses a small part of mlx-audio;
+the installer adds both (`kop update` on an older install). Any other MLX model on
+Hugging Face works by its name, such as `kop pull mlx-community/<model>`.
 
 ### Speed
 
@@ -191,8 +280,15 @@ first word of an answer arrives after about 0.2 s in a new chat and 0.1 s in a
 follow-up. The model loads while you type your first message and unloads after 20
 minutes without use (configurable), so the idle service needs little memory. The system
 prompt is processed once and shared by all chats, and each chat keeps a snapshot of the
-model's cache, so a follow-up never re-reads the whole chat.
+model's cache, so a follow-up never re-reads the whole chat. The snapshots of longer
+chats are also kept on disk (the speed cache, 4 GB by default): after a restart, or
+once the model has been unloaded, a chat of 9,000 tokens continues after 0.1 s instead
+of being read again for 5 to 9 s. If the model starts repeating itself or makes the same
+tool call over and over, Kopernikus stops the turn and says so.
 [bench/RESULTS.md](bench/RESULTS.md) compares this with Ollama.
+
+Turn on *Memory meter* in the settings to see how much memory the computer and
+Kopernikus use, below the message box, in VS Code's status bar and in the terminal.
 
 ## Commands
 
@@ -202,8 +298,8 @@ model's cache, so a follow-up never re-reads the whole chat.
 | `kop exec "…"` | One request without the chat UI (`--mode read\|auto\|full`, `--yes` to allow what needs approval) |
 | `kop open` | Open the web app; starts the service if needed |
 | `kop status` | Show whether Kopernikus runs and which model is loaded |
-| `kop models` | List the models: what fits this computer and what is downloaded |
-| `kop pull <model>` | Download a model by short name (`qwen4`, `9b`) or Hugging Face name; `--use` switches to it |
+| `kop models` | List the models: what fits this computer, how fast it runs, what is downloaded |
+| `kop pull <model>` | Download a model by short name (`qwen4`, `9b`, `mistral`, `gemma`) or Hugging Face name; `--use` switches to it |
 | `kop update` | Update from GitHub and reinstall |
 | `kop serve` | Run the service in the foreground |
 

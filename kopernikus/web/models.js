@@ -120,13 +120,24 @@
   }
 
   // ---------------------------------------------------------------- the Models dialog
-  function chips(m) {
+  let family = "";          // the family filter of the Models dialog ("" = all)
+  let showBig = false;      // the models that are too big for this computer are folded away
+
+  const SPEED = { fast: ["Fast here", "ok"], ok: ["Medium speed here", ""], slow: ["Slow here", "warn"] };
+
+  function chips(m, section) {
     const out = [];
-    if (m.fit === "fits") out.push(h("span", { class: "mc ok" }, icon("check"), "Fits this computer"));
-    else if (m.fit === "tight") out.push(h("span", { class: "mc warn" }, `Needs about ${m.need_gb} GB, may be slow here`));
+    if (m.fit === "tight") out.push(h("span", { class: "mc warn", title: "It runs, but other apps may get slow while it works" }, `Needs about ${m.need_gb} GB, may be slow here`));
     else if (m.fit === "too_big") out.push(h("span", { class: "mc bad" }, `Needs about ${m.need_gb} GB of memory`));
-    if (m.vision) out.push(h("span", { class: "mc" }, "Images"));
+    else if (m.fit === "fits" && section === "mine") out.push(h("span", { class: "mc ok" }, icon("check"), "Fits this computer"));
+    if (m.speed && m.fit !== "too_big") {
+      const [label, cls] = SPEED[m.speed];
+      out.push(h("span", { class: "mc " + cls, title: `About ${m.tps} tokens per second on this computer (an estimate)` }, label));
+    }
     if (m.thinking) out.push(h("span", { class: "mc" }, "Thinks"));
+    if (m.vision) out.push(h("span", { class: "mc" }, "Images"));
+    if (m.tools === "basic") out.push(h("span", { class: "mc", title: "Fine for simple tool calls; may lose track in long tasks" }, "Weaker with tools"));
+    if (m.update) out.push(h("span", { class: "mc warn", title: "Run kop update in a terminal to add what this model needs" }, "Needs kop update"));
     return out;
   }
 
@@ -149,20 +160,25 @@
     return h("button", { class: "btn sm" + (m.fit === "too_big" ? " ghost" : ""), type: "button", onclick: () => H.downloadModel(m.id) }, icon("download"), "Download");
   }
 
-  function row(m, current) {
+  /** "Alibaba · 35B, 3B active · 4-bit · 20 GB" */
+  function meta(m) {
+    const params = m.params_b ? (m.moe && m.active_b < m.params_b ? `${m.params_b}B, ${m.active_b}B active` : `${m.params_b}B`) : null;
+    return [m.maker, params, m.bits ? `${m.bits}-bit` : null, m.size_gb ? `${(+m.size_gb).toFixed(1)} GB` : null].filter(Boolean).join(" · ");
+  }
+
+  function row(m, current, section) {
     const d = H.downloadOf(m.id);
-    const meta = [m.bits ? `${m.bits}-bit` : null, m.size_gb ? `${m.size_gb} GB` : null].filter(Boolean).join(" · ");
-    return h("div", { class: "mrow" + (m.id === current ? " current" : "") + (m.fit === "too_big" && !m.installed ? " dim" : "") },
+    return h("div", { class: "mrow" + (m.id === current ? " current" : "") + (m.fit === "too_big" && !m.installed ? " dim" : ""), "data-id": m.id },
       h("div", { class: "mrow-icon", html: chipArt(m) }),
       h("div", { class: "mrow-main" },
         h("div", { class: "mrow-title" }, h("b", {}, m.name), m.new ? h("span", { class: "mc new" }, "New") : null,
           m.id === (data && data.recommended) && !m.installed ? h("span", { class: "mc rec" }, "Recommended") : null,
-          h("span", { class: "mrow-meta" }, meta)),
+          h("span", { class: "mrow-meta" }, meta(m))),
         m.text ? h("div", { class: "mrow-text" }, m.text) : null,
         d ? h("div", { class: "mrow-progress" },
           h("div", { class: "bar" }, h("span", { style: { width: Math.max(2, d.pct) + "%" } })),
           h("div", { class: "mrow-dl" }, H.downloadLine(d)))
-          : h("div", { class: "mrow-chips" }, chips(m))),
+          : h("div", { class: "mrow-chips" }, chips(m, section))),
       h("div", { class: "mrow-side" }, action(m, current)));
   }
 
@@ -179,12 +195,53 @@
     return `<svg viewBox="0 0 20 20" width="30" height="30" shape-rendering="crispEdges" aria-hidden="true"><g fill="currentColor" opacity=".55">${pins}</g><rect x="3" y="3" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="1"/>${cells}</svg>`;
   }
 
-  function otherModels(current) {
+  /** A pixel computer for the "This computer" box. */
+  const COMPUTER_ART = `<svg viewBox="0 0 20 20" width="34" height="34" shape-rendering="crispEdges" aria-hidden="true"><rect x="2" y="3" width="16" height="11" fill="none" stroke="currentColor" stroke-width="1"/><rect x="4" y="5" width="12" height="7" fill="currentColor" opacity=".22"/><rect x="5" y="6" width="2" height="1" fill="currentColor"/><rect x="5" y="8" width="5" height="1" fill="currentColor" opacity=".7"/><rect x="5" y="10" width="3" height="1" fill="currentColor" opacity=".7"/><rect x="8" y="15" width="4" height="1" fill="currentColor"/><rect x="5" y="16" width="10" height="1" fill="currentColor"/></svg>`;
+
+  function otherModels() {
     const known = new Set(catalog().map((m) => m.id));
     return ((data && data.models) || []).filter((m) => !known.has(m.id)).map((m) => ({
       id: m.id, name: H.shortModel(m.id), size_gb: m.size_gb, bits: m.bits, installed: true,
       vision: m.vision, thinking: m.thinking, fit: null,
     }));
+  }
+
+  function computerBox() {
+    const hw = (data && data.hardware) || {};
+    const summary = hw.summary || `${Math.round(data.memory_gb || 0)} GB of memory`;
+    return h("div", { class: "models-hw" },
+      h("div", { class: "models-hw-icon", html: COMPUTER_ART }),
+      h("div", { class: "models-hw-main" },
+        h("div", { class: "models-hw-title" }, "This computer"),
+        h("div", { class: "models-hw-text" }, `${summary} · ${Math.round(data.free_gb || 0)} GB free on disk`),
+        hw.note ? h("div", { class: "models-hw-note" }, hw.note) : null));
+  }
+
+  function pickCard(m, kind, why, current) {
+    return h("div", { class: "mpick" },
+      h("div", { class: "mpick-kind" }, kind),
+      h("div", { class: "mpick-name" }, m.name, h("span", { class: "mrow-meta" }, m.size_gb ? ` · ${(+m.size_gb).toFixed(1)} GB` : "")),
+      h("div", { class: "mpick-why" }, why),
+      h("div", { class: "mpick-act" }, action(m, current)));
+  }
+
+  function picks(current) {
+    const byId = (id) => catalog().find((x) => x.id === id);
+    const rec = byId(data.recommended), smart = byId(data.smarter);
+    const cards = [];
+    if (rec) cards.push(pickCard(rec, "Start with", rec.text || "Fits this computer.", current));
+    if (smart) cards.push(pickCard(smart, "Smarter, still quick here", smart.text || "", current));
+    return cards.length ? h("div", { class: "models-picks" }, cards) : null;
+  }
+
+  function filters(render) {
+    const present = new Set(catalog().map((m) => m.family));
+    const fams = ((data && data.families) || []).filter((f) => present.has(f.id));
+    if (fams.length < 2) return null;
+    const chip = (id, label, title) => h("button", { class: "mfilter" + (family === id ? " on" : ""), type: "button", title: title || "",
+      "aria-pressed": family === id ? "true" : "false", onclick: () => { family = id; render(); } }, label);
+    return h("div", { class: "models-filter", role: "group", "aria-label": "Show models of one family" },
+      chip("", "All"), ...fams.map((f) => chip(f.id, f.name, `${f.name} models by ${f.maker}`)));
   }
 
   H.openModels = async function openModels() {
@@ -199,20 +256,42 @@
     custom.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
     function render() {
       const current = (S.engine && S.engine.model) || (S.config && S.config.model);
-      const keep = body.scrollTop;
+      const scroller = body.closest(".modal-body") || body;
+      const keep = scroller.scrollTop;
+      const focused = document.activeElement === custom;
       body.textContent = "";
-      body.append(...catalog().map((m) => row(m, current)));
-      const others = otherModels(current);
-      if (others.length) body.append(h("div", { class: "models-sec" }, "Also on this computer"), ...others.map((m) => row(m, current)));
+      body.append(computerBox());
+      const top = picks(current);
+      if (top) body.append(top);
+      const bar = filters(render);
+      if (bar) body.append(bar);
+      const shown = catalog().filter((m) => !family || m.family === family);
+      const mine = shown.filter((m) => m.installed).concat(family ? [] : otherModels());
+      const rest = shown.filter((m) => !m.installed);
+      const group = (fit) => rest.filter((m) => (fit === "fits" ? (m.fit === "fits" || !m.fit || m.fit === "unknown") : m.fit === fit));
+      const sec = (title, list, section, extra) => {
+        if (!list.length) return;
+        body.append(h("div", { class: "models-sec" }, h("span", {}, title), extra || null), ...list.map((m) => row(m, current, section)));
+      };
+      sec("On this computer", mine, "mine");
+      sec("Runs well here", group("fits"), "fits");
+      sec("Runs, but tight here", group("tight"), "tight");
+      const big = group("too_big");
+      if (big.length) {
+        const toggle = h("button", { class: "models-more", type: "button", "aria-expanded": showBig ? "true" : "false",
+          onclick: () => { showBig = !showBig; render(); } }, showBig ? "Hide" : `Show ${big.length}`);
+        if (showBig) sec("Too big for this computer", big, "big", toggle);
+        else body.append(h("div", { class: "models-sec" }, h("span", {}, "Too big for this computer"), toggle));
+      }
       const pending = Object.values(S.downloads || {}).filter((d) => d.state === "downloading" && !catalog().some((m) => m.id === d.repo));
-      for (const d of pending) body.append(row({ id: d.repo, name: H.shortModel(d.repo) }, current));
-      body.append(h("div", { class: "models-sec" }, "Another model"),
+      for (const d of pending) body.append(row({ id: d.repo, name: H.shortModel(d.repo) }, current, "mine"));
+      body.append(h("div", { class: "models-sec" }, h("span", {}, "Another model")),
         h("div", { class: "models-custom" }, custom, h("button", { class: "btn sm", type: "button", onclick: add }, icon("download"), "Download")),
-        h("p", { class: "models-note" }, "Any MLX model from Hugging Face. Kopernikus works best with Qwen models; others may not use tools reliably."));
-      body.scrollTop = keep;
+        h("p", { class: "models-note" }, "Any MLX model from Hugging Face. Kopernikus reads the tool calls of the families above and of most models like them; Qwen models are the ones tested most."));
+      scroller.scrollTop = keep;
+      if (focused) custom.focus({ preventScroll: true });
     }
-    const text = `They run on this computer: ${Math.round(data.memory_gb)} GB of memory, ${Math.round(data.free_gb)} GB free on disk.`;
-    const m = H.modal({ title: "Models", text, body, wide: true,
+    const m = H.modal({ title: "Models", body, wide: true, focus: ".modal-foot button.primary",
       actions: [{ label: "Done", kind: "primary", value: true, submit: true }],
       onclose: () => { dialog = null; } });
     m.el.classList.add("models-modal");

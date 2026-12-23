@@ -224,8 +224,39 @@ class Kopernikus {
   }
 }
 
+/** A memory meter in the status bar while "Memory meter" is on in Kopernikus' settings. */
+function memoryMeter(context) {
+  const item = vscode.window.createStatusBarItem("kopernikus.memory", vscode.StatusBarAlignment.Right, 100);
+  item.name = "Kopernikus memory";
+  item.command = "kopernikus.settings";
+  const gb = (v) => String(Math.round(v * 10) / 10);
+  const tick = async () => {
+    if (!vscode.window.state.focused) return;
+    let m = null, engine = {};
+    try {
+      const s = JSON.parse(await get(baseUrl() + "/api/status", 2000));
+      m = s.memory;
+      engine = s.engine || {};
+    } catch { /* the service is not running */ }
+    if (!m) { item.hide(); return; }
+    const share = m.used_gb / m.total_gb;
+    const model = engine.state === "ready" && engine.memory_gb ? `, the model ${gb(engine.memory_gb)} GB` : "";
+    item.text = `$(server) ${gb(m.used_gb)}/${gb(m.total_gb)} GB`;
+    item.tooltip = `Memory: this computer uses ${gb(m.used_gb)} of ${gb(m.total_gb)} GB (${Math.round(100 * share)} %).\n` +
+      `Kopernikus uses ${gb(m.app_gb)} GB${model}.\nClick to open Kopernikus' settings.`;
+    item.backgroundColor = share >= 0.95 ? new vscode.ThemeColor("statusBarItem.errorBackground")
+      : share >= 0.85 ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
+    item.show();
+  };
+  tick();
+  const timer = setInterval(tick, 3000);
+  context.subscriptions.push(item, { dispose: () => clearInterval(timer) },
+    vscode.window.onDidChangeWindowState((st) => { if (st.focused) tick(); }));
+}
+
 function activate(context) {
   const kopernikus = new Kopernikus(context);
+  memoryMeter(context);
   const cmd = (id, fn) => vscode.commands.registerCommand(id, fn);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider("kopernikus.chat", kopernikus, { webviewOptions: { retainContextWhenHidden: true } }),

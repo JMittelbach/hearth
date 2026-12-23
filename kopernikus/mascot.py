@@ -56,3 +56,226 @@ FRAMES = {
 
 WIDTH = len(SPRITE[0])
 HEIGHT = len(SPRITE)
+
+
+# ---------------------------------------------------------------- the working wizard
+# While Kopernikus works, the web app shows him waving his telescope like a wand, with
+# sparkles at its tip, and now and then dancing. The frames are built from the body
+# without the telescope plus the telescope in one of three positions, on a 24 x 18 canvas
+# (the body at x=3, y=2, as in the welcome picture). web/mascot.js has the same data in
+# its ART block; tests/test_tui.py keeps the two equal.
+CANVAS = (24, 18)
+BODY_AT = (3, 2)
+BODY = [
+    ".....o..........",
+    "....oHo.........",
+    "....oHHo........",
+    "...oHhsho.......",
+    "...ohhhhho......",
+    "..ohhhhhhho.....",
+    ".ooooooooooo....",
+    "...okkkkko......",
+    "...okekeko......",
+    "...ockkkco......",
+    "....okkko.......",
+    "...orrrrrro.....",
+    "..orRrrrrko.....",
+    "..orRrrrrro.....",
+    "..orrrrrrro.....",
+    "...bbo.obb......",
+]
+HAND = (9, 12)
+# The telescope, pixel by pixel (x, y, color) in body coordinates; the outline is added
+# around it. "rest" is the picture above, "up" raised, "forward" pointing ahead.
+WAND = {
+    "rest": [(8, 13, "T"), (8, 12, "t"), (9, 11, "t"), (10, 11, "T"), (10, 10, "t"), (11, 10, "T"), (11, 9, "s"),
+             (12, 9, "s"), (12, 8, "t"), (13, 8, "T"), (13, 7, "t"), (14, 7, "T"), (14, 6, "g"), (15, 6, "g")],
+    "up": [(8, 13, "T"), (8, 12, "t"), (9, 11, "t"), (10, 11, "T"), (9, 10, "t"), (10, 10, "T"), (10, 9, "s"), (11, 9, "s"),
+           (10, 8, "t"), (11, 8, "T"), (11, 7, "t"), (12, 7, "T"), (12, 6, "t"), (13, 6, "T"), (12, 5, "t"), (13, 5, "T"),
+           (13, 4, "g"), (14, 4, "g")],
+    "forward": [(8, 13, "T"), (8, 12, "t"), (10, 11, "t"), (10, 12, "T"), (11, 11, "t"), (11, 12, "T"), (12, 10, "s"),
+                (12, 11, "s"), (13, 10, "t"), (13, 11, "T"), (14, 9, "t"), (14, 10, "T"), (15, 9, "t"), (15, 10, "T"),
+                (16, 9, "g"), (16, 10, "g")],
+}
+TIP = {"rest": (16, 5), "up": (14, 2), "forward": (18, 8)}
+# Sparkles at the tip: a glint, a small star, a big star (dx, dy, color).
+SPARKLES = [
+    [(0, 0, "w")],
+    [(0, 0, "w"), (1, 0, "s"), (-1, 0, "s"), (0, 1, "s"), (0, -1, "s")],
+    [(0, 0, "w"), (1, 0, "y"), (-1, 0, "y"), (0, 1, "y"), (0, -1, "y"), (2, 0, "s"), (-2, 0, "s"), (0, 2, "s"),
+     (0, -2, "s"), (2, -2, "y"), (-2, 2, "y"), (2, 2, "y"), (-2, -2, "y")],
+]
+
+# Kopernikus's dragon flies by now and then: wings up, level and down, and fire.
+DRAGON = {
+    "up": [
+        "......oo..............",
+        ".....oVWo.............",
+        ".....oVWWo............",
+        "......oVWWo.......o...",
+        "......oVWWWo.....ono..",
+        ".......oVWWWo...oGGGo.",
+        "....oo..oVWWWooGGGeGGo",
+        "...oDo..ooVWWoGGGGGGGo",
+        "..oDo..oGGoWWoGGGGoooo",
+        "..oDoooGGGGGGGGGLLo...",
+        "...oDDDGGGGGGGGLLo....",
+        "....ooooDGGGGLLLo.....",
+        "........oDoooDo.......",
+        ".........o...o........",
+        "......................",
+    ],
+    "mid": [
+        "......................",
+        "......................",
+        "......................",
+        "..................o...",
+        ".......oooo......ono..",
+        "......oVVWWoo...oGGGo.",
+        "....oo.ooWWWWooGGGeGGo",
+        "...oDo..ooWWWoGGGGGGGo",
+        "..oDo..oooooWoGGGGoooo",
+        "..oDoooGGGGGGGGGLLo...",
+        "...oDDDGGGGGGGGLLo....",
+        "....ooooDGGGGLLLo.....",
+        "........oDoooDo.......",
+        ".........o...o........",
+        "......................",
+    ],
+    "down": [
+        "......................",
+        "......................",
+        "......................",
+        "..................o...",
+        ".................ono..",
+        "................oGGGo.",
+        "....oo........ooGGeGGo",
+        "...oDo.......oGGGGGGGo",
+        "..oDo..oooooooGGGGoooo",
+        "..oDoooGGGGGGGGGLLo...",
+        "...oDDDGGGGWWWWLLo....",
+        "....ooooDGoWWWWVo.....",
+        "........ooWWWVVo......",
+        ".........oWVVoo.......",
+        "..........ooo.........",
+    ],
+}
+# Fire from the snout, drawn to the right of any dragon frame (x from 22 on).
+FIRE = [(22, 7, "f"), (23, 6, "f"), (23, 7, "F"), (24, 7, "f"), (22, 8, "F"), (23, 8, "w"), (24, 8, "F"),
+        (25, 8, "f"), (26, 8, "f"), (23, 9, "F"), (24, 9, "f"), (25, 7, "f"), (25, 9, "f")]
+
+# Colors of the new pixels: sparkle white and pale gold, and the dragon.
+ART_PALETTE = {"w": "#ffffff", "y": "#fff1a8", "G": "#3ddc97", "D": "#1f9e6e", "L": "#d4f8e4", "W": "#178a5c",
+               "V": "#5ff0b0", "n": "#fff4d6", "f": "#ff8a3d", "F": "#ffd166"}
+# On white, white sparkles would vanish: gold instead.
+ART_PALETTE_LIGHT = {**ART_PALETTE, "w": "#f5b400", "y": "#ffc93c", "L": "#a8ebc6", "n": "#e9d9a8"}
+
+# Hats for special days: colors for the hat (h, H), its star (s), the tip and the brim.
+HATS = {
+    "xmas": {"h": "#d63b3b", "H": "#ff7a7a", "s": "#d63b3b", "tip": "#ffffff", "brim": "#f4f1ff"},
+    "birthday": {"h": "#ff6fb1", "H": "#ffc2df", "s": "#ffd166", "tip": "#ffd166", "brim": None},
+}
+
+# What Kopernikus says he is doing while he thinks, writes or works (instead of a plain
+# "Thinking…"); exact steps such as "Reading app.py" are always shown as they are.
+VERBS = {
+    "think": ["Stargazing", "Pondering the heavens", "Consulting the stars", "Measuring parallax", "Counting moons",
+              "Retiring epicycles", "Doing orbital math", "Reading the constellations", "Calibrating the astrolabe",
+              "Plotting a course", "Squinting at the sky", "Mulling it over", "Following a comet", "Weighing the planets"],
+    "write": ["Inking the star chart", "Scribbling", "Penning the answer", "Writing it up", "Drawing the orbits",
+              "Putting it on parchment", "Writing in the logbook"],
+    "work": ["Conjuring", "Waving the wand", "Brewing stardust", "Charting orbits", "Juggling moons", "Aligning the planets",
+             "Polishing the lens", "Tinkering", "Sprinkling stardust", "Heliocentrizing", "Untangling orbits",
+             "Turning the telescope", "Casting a spell"],
+    "dance": ["Dancing the orbit waltz", "Doing the moonwalk", "Spinning like Saturn", "Twirling", "Doing the comet shuffle"],
+    "night": ["Burning the midnight oil", "Counting stars by night", "Working the night shift", "Watching the night sky"],
+}
+VERB_SECONDS = 6       # one word for this long, then the next
+
+
+def wizard_frame(pose: str = "rest", sparkle: int = 0, flip: bool = False, dy: int = 0, lean: int = 0,
+                 blink: bool = False) -> list[str]:
+    """One frame of the working wizard as rows of palette letters (24 x 18). sparkle 0-3
+    at the tip, flip mirrors him (dancing), dy moves him up (hops), lean tilts the hat tip."""
+    w, h = CANVAS
+    ox, oy = BODY_AT
+    oy += dy
+    grid = [["."] * w for _ in range(h)]
+    body = [list(r) for r in BODY]
+    if blink:
+        body[8] = list("...okkkkko......")
+    if lean:
+        for y in range(3):
+            body[y] = (["."] + body[y][:-1]) if lean > 0 else (body[y][1:] + ["."])
+    for y, row in enumerate(body):
+        for x, ch in enumerate(row):
+            if ch != "." and 0 <= y + oy < h:
+                grid[y + oy][x + ox] = ch
+    cells = {(x + ox, y + oy): c for x, y, c in WAND[pose]}
+    for (x, y), c in cells.items():
+        grid[y][x] = c
+    for (x, y) in cells:
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and grid[ny][nx] == "." and (nx, ny) not in cells:
+                grid[ny][nx] = "o"
+    grid[HAND[1] + oy][HAND[0] + ox] = "k"
+    if sparkle:
+        tx, ty = TIP[pose]
+        for sx, sy, c in SPARKLES[sparkle - 1]:
+            x, y = tx + ox + sx, ty + oy + sy
+            if 0 <= x < w and 0 <= y < h:
+                grid[y][x] = c
+    rows = ["".join(r) for r in grid]
+    return [r[::-1] for r in rows] if flip else rows
+
+
+def fun_verb(kind: str, seed: float, now: float, night: bool = False) -> str:
+    """The playful word for this moment of a turn: the same for VERB_SECONDS, then the next,
+    starting at a place that depends on the turn (seed)."""
+    words = VERBS.get(kind) or VERBS["work"]
+    slot = int(max(0.0, now - seed) // VERB_SECONDS)
+    if night and slot % 3 == 2:
+        words = VERBS["night"]
+    return words[(int(seed) + slot) % len(words)]
+
+
+def art() -> dict:
+    """Everything web/mascot.js draws from, in the shape of its ART block."""
+    return {"canvas": list(CANVAS), "bodyAt": list(BODY_AT), "body": BODY, "hand": list(HAND),
+            "wand": {k: [list(p) for p in v] for k, v in WAND.items()}, "tip": {k: list(v) for k, v in TIP.items()},
+            "sparkles": [[list(p) for p in s] for s in SPARKLES], "dragon": DRAGON, "fire": [list(p) for p in FIRE],
+            "palette": ART_PALETTE, "paletteLight": ART_PALETTE_LIGHT, "hats": HATS, "verbs": VERBS,
+            "verbSeconds": VERB_SECONDS}
+
+
+def fun_day(today=None):
+    """Today's occasion, as in the web app: "xmas" (20 to 26 December), "newyear"
+    (31 December and 1 January), "birthday" (Copernicus, born 19 February 1473) or None."""
+    import datetime
+    d = today or datetime.date.today()
+    if d.month == 12 and 20 <= d.day <= 26:
+        return "xmas"
+    if (d.month, d.day) in ((12, 31), (1, 1)):
+        return "newyear"
+    if (d.month, d.day) == (2, 19):
+        return "birthday"
+    return None
+
+
+def dressed(day, palette: dict, light: bool = False, sprite=None) -> tuple:
+    """The astronomer in the hat for the day, and the palette for it (unchanged on other days)."""
+    sprite = list(sprite or SPRITE)
+    hat = HATS.get(day or "")
+    if not hat:
+        return sprite, palette
+    rows = [list(r) for r in sprite]
+    for y in range(6):
+        rows[y] = [{"h": "1", "H": "2", "s": "3"}.get(c, c) for c in rows[y]]
+    rows[1][5] = "4"
+    if hat["brim"]:
+        rows[6] = ["5" if c == "o" and 1 <= x <= 11 else c for x, c in enumerate(rows[6])]
+    tip, brim = hat["tip"], hat["brim"] or palette["o"]
+    if light:       # white would vanish on a light terminal
+        tip = "#e4def5" if tip == "#ffffff" else tip
+        brim = "#ddd6f0" if hat["brim"] else brim
+    return ["".join(r) for r in rows], {**palette, "1": hat["h"], "2": hat["H"], "3": hat["s"], "4": tip, "5": brim}

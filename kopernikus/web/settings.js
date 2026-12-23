@@ -21,6 +21,7 @@
       S.config = await api("PATCH", "/api/config", patch);
       H.applyTheme();
       H.renderMeter && H.renderMeter();
+      H.renderMemory && H.renderMemory();
       if (!quiet) toast("Saved");
     } catch (e) { toast(e.message, "error"); }
     if (S.view === "settings") render();
@@ -41,6 +42,76 @@
   }
   function section(id, title, ...rows) {
     return h("section", { class: "set-sec", id: "set-" + id }, h("h3", {}, title), h("div", { class: "set-card" }, rows));
+  }
+
+  // ---------------------------------------------------------------- storage
+  const CACHE_SIZES = [[0, "Off"], [2, "2 GB"], [4, "4 GB"], [8, "8 GB"], [16, "16 GB"], [32, "32 GB"]];
+  let storage = null;
+  async function loadStorage() {
+    try { storage = await api("GET", "/api/storage"); } catch { storage = { error: true }; }
+    if (S.view === "settings") render();
+  }
+  H.loadStorage = loadStorage;
+
+  const bytes = H.fmtBytes;
+
+  function storageSection() {
+    const d = storage;
+    if (!d) return section("storage", "Storage", h("div", { class: "set-row" }, h("span", { class: "spin" })));
+    if (d.error) return section("storage", "Storage", row("Storage", "The overview could not be loaded. Try again in a moment.", null));
+    const parts = [["chats", "Chats", d.chats.bytes], ["files", "Images and files", d.files.bytes],
+      ["cache", "Speed cache", d.cache.bytes], ["models", "Models", d.models.bytes], ["other", "Logs", d.logs.bytes]];
+    const total = parts.reduce((a, p) => a + p[2], 0);
+    const overview = h("div", { class: "set-row col" },
+      h("div", { class: "st-head" }, h("div", { class: "sr-title" }, "On this computer"), h("div", { class: "st-total" }, bytes(total))),
+      h("div", { class: "st-bar", role: "img", "aria-label": parts.map((p) => `${p[1]} ${bytes(p[2])}`).join(", ") },
+        parts.filter((p) => p[2] > 0).map(([k, label, b]) => h("i", { class: "st-" + k, title: `${label}: ${bytes(b)}`, style: { flexGrow: String(b) } }))),
+      h("div", { class: "st-legend" }, parts.filter((p) => p[2] > 0 || p[0] !== "other").map(([k, label, b]) =>
+        h("span", {}, h("i", { class: "dot st-" + k }), label, h("b", {}, bytes(b))))),
+      h("div", { class: "sr-note" }, (d.free_bytes != null ? `${bytes(d.free_bytes)} free on this disk. ` : "") + `Chats, files and settings are in ${d.home}, models in ${d.models.location}.`));
+
+    const n = d.chats.count;
+    const packed = d.chats.raw_bytes > d.chats.bytes * 1.5 ? `, packed down from ${bytes(d.chats.raw_bytes)}` : "";
+    const chats = row("Chats", `${n} ${n === 1 ? "chat" : "chats"} · ${bytes(d.chats.bytes)}${packed}. Every chat is saved after each step and kept until you delete it.`,
+      h("button", { class: "btn", type: "button", onclick: () => H.setView("history") }, "All chats"));
+
+    const largest = (d.largest || []).filter((m) => m.bytes > 0);
+    const list = largest.length ? h("div", { class: "set-row col" },
+      h("div", { class: "sr-text" }, h("div", { class: "sr-title" }, "Largest chats"), h("div", { class: "sr-note" }, "Including their images and files.")),
+      h("div", { class: "st-list" }, largest.map((m) => h("div", { class: "st-item", role: "button", tabindex: "0", title: m.title,
+        onclick: () => { H.setView("chat"); H.openSession(m.id); },
+        onkeydown: (e) => { if (e.key === "Enter") { H.setView("chat"); H.openSession(m.id); } } },
+      h("span", { class: "si-title" }, m.title),
+      h("span", { class: "si-meta" }, `${(m.workspace || "").split("/").filter(Boolean).pop() || ""} · ${H.ago(m.updated)}`),
+      h("span", { class: "si-size" }, bytes(m.bytes)),
+      h("button", { class: "icon-btn sm", type: "button", title: "Delete chat", "aria-label": `Delete ${m.title}`, html: icon("trash"),
+        onclick: async (e) => {
+          e.stopPropagation();
+          if (!(await H.confirm("Delete this chat?", `“${m.title}” and its images and files will be deleted. This cannot be undone.`, { ok: "Delete", danger: true }))) return;
+          try {
+            await api("DELETE", "/api/sessions/" + m.id);
+            if (S.sid === m.id) H.openSession(null);
+            toast("Chat deleted");
+            H.refreshSessions().catch(() => {});
+            loadStorage();
+          } catch (err) { toast(err.message, "error"); }
+        } }))))) : null;
+
+    const budget = d.cache.budget_gb || 0;
+    const cache = row("Speed cache",
+      `The model's work on recent chats, kept on disk so they continue at once after a pause or a restart instead of being read again. ${!budget ? "Off." : d.cache.bytes ? `${bytes(d.cache.bytes)} of ${budget} GB in use.` : `Nothing saved yet; up to ${budget} GB.`}`,
+      h("div", { class: "st-ctl" },
+        h("select", { class: "input", "aria-label": "Speed cache size", onchange: async (ev) => { await save({ disk_cache_gb: parseInt(ev.target.value, 10) }); loadStorage(); } },
+          CACHE_SIZES.map(([v, label]) => h("option", { value: v, selected: v === budget }, label))),
+        h("button", { class: "btn", type: "button", disabled: !d.cache.bytes, onclick: async () => {
+          try { const r = await api("POST", "/api/storage/cache/clear"); toast(`Freed ${bytes(r.freed)}`); loadStorage(); }
+          catch (err) { toast(err.message, "error"); }
+        } }, "Clear")));
+
+    const files = row("Images and files", `${d.files.count} ${d.files.count === 1 ? "file" : "files"} · ${bytes(d.files.bytes)}. Attached to chats and deleted with them.`, null);
+    const mods = row("Models", `${d.models.count} downloaded · ${bytes(d.models.bytes)}.`,
+      h("button", { class: "btn", type: "button", onclick: () => H.openModels() }, icon("download"), "Manage models"));
+    return section("storage", "Storage", overview, chats, list, files, cache, mods);
   }
 
   let models = null;
@@ -70,7 +141,11 @@
         row("Theme", "Dark matches VS Code's default dark theme.", seg([["dark", "Dark"], ["light", "Light"], ["system", "System"]], c.theme, (v) => save({ theme: v }, true))),
       row("Accent color", null, h("div", { class: "swatches" }, ACCENTS.map(([name, color]) =>
         h("button", { type: "button", class: "swatch" + (c.accent === name ? " on" : ""), title: name[0].toUpperCase() + name.slice(1),
-          "aria-label": name, style: { "--sw": color }, onclick: () => save({ accent: name }, true) }))))));
+          "aria-label": name, style: { "--sw": color }, onclick: () => save({ accent: name }, true) })))),
+      row("Memory meter", "Show how much memory this computer and Kopernikus use, below the message box" + (VS ? " and in the VS Code status bar." : " and in the terminal."),
+        toggle(!!c.show_memory, (v) => save({ show_memory: v }).then(() => H.pollStatus()), "Memory meter")),
+      row("Playful Kopernikus", "He waves his wand while he works and says what he is doing in his own words, such as Stargazing. Now and then his dragon flies by.",
+        toggle(c.playful !== false, (v) => save({ playful: v }), "Playful Kopernikus"))));
 
     // model
     const e = S.engine || {};
@@ -142,6 +217,10 @@
     wrap.append(section("notifications", "Notifications",
       row("Agent notifications", "Show a desktop notification when an agent finishes or needs your approval.", toggle(c.notify, (v) => save({ notify: v }), "Agent notifications"))));
 
+    if (!VS) wrap.append(workspaceSection(c));
+
+    wrap.append(storageSection());
+
     wrap.append(section("about", "About",
       row("Version", null, h("span", { class: "mono" }, S.version || "")),
       row("Update", "Pulls the latest version from GitHub and reinstalls.", h("code", { class: "mono" }, "kop update")),
@@ -155,9 +234,40 @@
     }
   }
 
+  // ---------------------------------------------------------------- editor and terminal (web app)
+  let tex = null;
+  async function loadTex() {
+    try { tex = await api("GET", "/api/latex"); } catch { tex = { engines: {}, error: true }; }
+    if (S.view === "settings") render();
+  }
+
+  function texUses(found) {
+    const main = found.includes("latexmk") ? "latexmk" : found[0];
+    const rest = found.filter((x) => x !== main);
+    return `Compiles with ${main}${rest.length ? ` (also here: ${rest.join(", ")})` : ""}.`;
+  }
+
+  function workspaceSection(c) {
+    const local = (key, label) => toggle(H.store.get(key) !== false, (v) => { H.store.set(key, v); render(); }, label);
+    const shell = h("input", { class: "input mono", spellcheck: "false", placeholder: "Your login shell", value: c.terminal_shell || "",
+      onchange: (ev) => save({ terminal_shell: ev.target.value.trim() }) });
+    const found = tex && tex.engines ? Object.keys(tex.engines) : [];
+    const texNote = !tex ? "Looking for LaTeX on this computer…"
+      : found.length ? texUses(found) + " A file can choose its engine and main file with % !TEX program = xelatex and % !TEX root = main.tex."
+        : tex.hint || "No LaTeX was found on this computer.";
+    return section("workspace", "Editor and terminal",
+      row("Markdown preview follows your typing", "Off: the preview changes when you save or press Render.", local("auto:md", "Markdown preview follows your typing")),
+      row("Compile LaTeX after every save", texNote, local("auto:tex", "Compile LaTeX after every save")),
+      row("Shell", "For new terminals. Empty: your login shell.", shell),
+      row("Terminal font size", null, seg([[11, "11"], [12, "12"], [13, "13"], [14, "14"], [16, "16"]], c.terminal_font_size || 13,
+        (v) => save({ terminal_font_size: v }, true).then(() => H.terminal && H.terminal.applySettings()))));
+  }
+
   H.renderSettings = function renderSettings() {
     render();
     if (!models) loadModels();
+    if (!VS && !tex) loadTex();
+    loadStorage();
   };
 
   // ---------------------------------------------------------------- model menu

@@ -1,6 +1,7 @@
 """Paths and user settings. Settings live in ~/.kopernikus/config.json."""
 import json
 import os
+import shutil
 from pathlib import Path
 
 HOME = Path(os.environ.get("KOPERNIKUS_HOME", Path.home() / ".kopernikus"))
@@ -19,6 +20,7 @@ DEFAULTS = {
     "prefill_step": 512,           # fastest chunk size in bench/profile_prefill.py
     "max_tokens_per_step": 8192,
     "cached_sessions": 3,          # chats whose cache stays in memory
+    "disk_cache_gb": 4,            # caches of recent chats on disk (0 = off), see kvstore.py
     "effort": "off",               # reasoning effort for new chats: off | low | medium | high
     "approval": "ask",             # default for new chats: ask | edits | all
     "max_steps": 60,               # tool steps per request before Kopernikus pauses
@@ -32,11 +34,16 @@ DEFAULTS = {
     "notify": True,                # desktop notification when an agent finishes or needs you
     "theme": "dark",               # dark | light | system
     "accent": "violet",
+    "show_memory": False,          # a small memory meter in the app, VS Code and the terminal
+    "playful": True,               # Kopernikus waves his wand, says what he does in his own words, the odd dragon
+    "terminal_shell": "",          # the web app's terminal: "" = the login shell
+    "terminal_font_size": 13,
 }
 
 ACCENTS = ("violet", "blue", "teal", "green", "amber", "rose")
 CONTEXT_SIZES = (16384, 32768, 65536, 131072)
 EFFORTS = ("off", "low", "medium", "high")
+DISK_CACHE_SIZES = (0, 2, 4, 8, 16, 32)
 GUARD_NAMES = ("delete", "discard", "push", "install", "sudo", "outside")
 
 
@@ -79,6 +86,18 @@ def _commands(v):
     return out[:100]
 
 
+def _shell(v):
+    if not isinstance(v, str) or len(v) > 200:
+        raise ValueError("expected the path or name of a shell")
+    v = v.strip()
+    if v:
+        path = os.path.expanduser(v)
+        found = path if os.path.isabs(path) else shutil.which(v)
+        if not found or not os.path.isfile(found) or not os.access(found, os.X_OK):
+            raise ValueError(f"there is no program {v} on this computer")
+    return v
+
+
 def _model(v):
     if not isinstance(v, str) or not v.strip() or len(v) > 200:
         raise ValueError("expected a model name")
@@ -101,6 +120,11 @@ EDITABLE = {
     "notify": _bool,
     "theme": _choice(("dark", "light", "system")),
     "accent": _choice(ACCENTS),
+    "show_memory": _bool,
+    "playful": _bool,
+    "disk_cache_gb": _choice(DISK_CACHE_SIZES),
+    "terminal_shell": _shell,
+    "terminal_font_size": _int(10, 24),
 }
 
 

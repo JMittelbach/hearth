@@ -163,3 +163,111 @@ class ToolsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolLimitsTest(unittest.TestCase):
+    """Big files and big searches stay fast and bounded."""
+
+    def setUp(self):
+        import tempfile
+        from kopernikus.tools import Workspace
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.ws = Workspace(str(self.root))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_huge_file_is_read_in_part(self):
+        import time as _t
+        big = self.root / "big.log"
+        with open(big, "w") as f:
+            for i in range(400_000):
+                f.write(f"event {i} ok\n")
+        t0 = _t.perf_counter()
+        r = run_tool(self.ws, "read_file", {"path": "big.log", "start_line": "1000", "end_line": "1002"})
+        self.assertLess(_t.perf_counter() - t0, 2.0)
+        self.assertIn(" 1000\tevent 999 ok", r.content)
+        self.assertIn("lines 1000-1002 of 400000", r.content)
+        r = run_tool(self.ws, "read_file", {"path": "big.log", "start_line": "500000"})
+        self.assertFalse(r.ok)
+        self.assertIn("only 400000 lines", r.content)
+
+    def test_line_counts_without_a_final_newline(self):
+        (self.root / "a.txt").write_text("one\ntwo")
+        r = run_tool(self.ws, "read_file", {"path": "a.txt"})
+        self.assertEqual(r.content, "    1\tone\n    2\ttwo")
+        (self.root / "e.txt").write_text("")
+        self.assertEqual(run_tool(self.ws, "read_file", {"path": "e.txt"}).content, "(empty file)")
+
+    def _both(self, fn):
+        """Run a check with ripgrep (if installed) and with the built-in search."""
+        from kopernikus import tools
+        old = tools.RG
+        try:
+            for rg in ([old] if old else []) + [None]:
+                tools.RG = rg
+                with self.subTest(rg=bool(rg)):
+                    fn()
+        finally:
+            tools.RG = old
+
+    def test_search_skips_huge_and_binary_files_and_ignored_folders(self):
+        from kopernikus import tools
+        (self.root / "src").mkdir()
+        (self.root / "src" / "a.py").write_text("needle = 1\n")
+        (self.root / "blob.bin").write_bytes(b"\0needle\0" * 100)
+        with open(self.root / "dump.txt", "w") as f:
+            f.write("needle\n" * (tools.MAX_SEARCH_FILE // 7 + 10))
+        (self.root / "node_modules").mkdir()
+        (self.root / "node_modules" / "x.js").write_text("needle\n")
+        (self.root / "build").write_text("needle\n")      # a file called build is searched
+
+        def check():
+            r = run_tool(self.ws, "grep", {"pattern": "needle"})
+            self.assertIn("src/a.py:1:needle = 1", r.content)
+            self.assertIn("build:1:needle", r.content)
+            for left_out in ("dump.txt", "blob.bin", "node_modules"):
+                self.assertNotIn(left_out, r.content)
+            r = run_tool(self.ws, "grep", {"pattern": "needle", "path": "node_modules"})
+            self.assertIn("node_modules/x.js:1:needle", r.content)   # asked for by name
+            r = run_tool(self.ws, "grep", {"pattern": "needle", "glob": "src/**/*.py"})
+            self.assertEqual(r.content, "src/a.py:1:needle = 1")
+        self._both(check)
+
+    def test_search_stops_at_a_limit(self):
+        from kopernikus import tools
+        (self.root / "many.txt").write_text("needle\n" * (tools.MAX_HITS + 50))
+
+        def check():
+            r = run_tool(self.ws, "grep", {"pattern": "needle"})
+            self.assertTrue(r.display["detail"].endswith("+"))
+            self.assertIn("more matches", r.content)
+        self._both(check)
+
+    def test_find_files_with_and_without_ripgrep(self):
+        for rel in ("pkg/mod.py", "pkg/sub/deep.py", "README.md", "notes.txt", ".venv/lib.py", "build"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("")
+
+        def files(pattern):
+            r = run_tool(self.ws, "find_files", {"pattern": pattern})
+            return sorted(r.content.splitlines())
+
+        def check():
+            self.assertEqual(files("**/*.py"), ["pkg/mod.py", "pkg/sub/deep.py"])
+            self.assertEqual(files("*.py"), ["pkg/mod.py", "pkg/sub/deep.py"])
+            self.assertEqual(files("pkg/**/*.py"), ["pkg/mod.py", "pkg/sub/deep.py"])
+            self.assertEqual(files("pkg/*.py"), ["pkg/mod.py"])
+            self.assertEqual(files("*.{md,txt}"), ["README.md", "notes.txt"])
+            self.assertEqual(files(".venv/*.py"), [".venv/lib.py"])     # asked for by name
+            self.assertEqual(files("build"), ["build"])
+            self.assertEqual(files("./pkg/*.py"), ["pkg/mod.py"])
+            self.assertEqual(files("/*.md"), ["README.md"])
+            self.assertEqual(files("/*.py"), ["No files found."])
+        self._both(check)
+
+    def test_a_search_can_be_stopped(self):
+        (self.root / "a.txt").write_text("x\n")
+        r = run_tool(self.ws, "grep", {"pattern": "x"}, lambda: True)
+        self.assertFalse(r.ok)

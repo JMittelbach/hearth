@@ -21,6 +21,16 @@
       instructions: "Look at the uncommitted changes (git status, git diff) and the commits from the last day (git log --since=yesterday -p). Point out bugs, risky code, missing error handling and missing tests. Do not change any files. End with a prioritized list of findings with file and line." },
     { name: "Keep docs up to date", icon: "file", schedule: { type: "interval", hours: 24 }, mode: "edits",
       instructions: "Compare the README and the docs with the current code. Update outdated instructions, options and examples so they match what the code does now. Keep the existing style. Do not invent features. End with a list of the changes you made." },
+    { name: "Reproducibility check", icon: "flask", schedule: { type: "manual" }, mode: "edits", effort: "medium",
+      instructions: [
+        "Review this research project for reproducibility and sound statistics, like a careful co-author before submission. The only file you write is REPRODUCIBILITY.md in the project folder: do not change, copy, move or delete any other file, not even a temporary copy of the data.",
+        "1. Map the project: find the README, the analysis entry points (scripts, notebooks, Snakefile, Makefile or other workflow files), the data they read and the results they write.",
+        "2. Reproducibility: check that random seeds are set wherever randomness is used; that paths are relative to the project (no /Users/..., /home/... or C:\\ paths); that the software environment is pinned (requirements.txt with versions, environment.yml, renv.lock, ...); that every input file the code reads exists or is documented with where to get it; and that the steps run in a clear order from a fresh copy.",
+        "3. Statistics: look for many tests without a multiple-testing correction, p-values compared with 0.05 without effect sizes or confidence intervals, tests whose assumptions are not met (for example a t-test on a few skewed values), leakage between training and test data, and data that is filtered or excluded without a stated reason.",
+        "4. Results: recompute the main numbers and compare them, number by number, with the README, the manuscript and the result files. Do not run the project's own scripts or notebooks: they may overwrite the results you are checking. Run a short python -c or Rscript -e command instead that reads the data file where it is (for example pd.read_csv('data/counts.csv')) and only prints. Every mismatch is a high-severity finding: give the claimed, the stored and the recomputed value. Mind which numbers depend on chance: a t-test p-value does not, a bootstrap interval does.",
+        "Save the report with write_file as REPRODUCIBILITY.md instead of writing it into the chat. It has: a short summary; a table of findings (severity high, medium or low; file and line; the problem; a suggested fix), most important first: numbers that cannot be reproduced, then what keeps the code from running on another computer, then the rest; the steps to reproduce the main results from a fresh copy once the fixes are made; and open questions for the authors. Do not invent version numbers or ranges; suggest recording the versions that produced the results (pip freeze, conda env export, renv::snapshot()).",
+        "End your reply with the three most important findings: the top rows of the table.",
+      ].join("\n\n") },
     { name: "Dependency check", icon: "cpu", schedule: { type: "manual" }, mode: "ask",
       instructions: "List the project's dependencies and their pinned versions. Check which ones are outdated or have known problems, using only the tools available locally (for example pip list --outdated or npm outdated). Do not install or upgrade anything. End with a short report and a suggested upgrade order." },
   ];
@@ -152,16 +162,15 @@
         h("p", {}, "Agents work on their own in a project, on demand or on a schedule. One runs at a time, in the background. You get a notification when one finishes or needs your approval.")),
       h("button", { class: "btn primary", type: "button", onclick: () => H.editAgent() }, icon("plus"), "New agent")));
     const agents = S.agents || [];
-    if (!agents.length) {
-      wrap.append(h("div", { class: "sec-title" }, "Start from a template"));
-      const cards = h("div", { class: "cards two" });
-      for (const t of TEMPLATES) {
-        cards.append(h("button", { class: "card suggest", type: "button", onclick: () => H.editAgent(null, t) },
-          h("b", {}, icon(t.icon), t.name), h("span", {}, t.instructions.split(". ")[0] + ".")));
-      }
-      wrap.append(cards);
-    }
     for (const a of agents) wrap.append(agentCard(a));
+    // templates: always at hand, below the user's own agents once there are some
+    wrap.append(h("div", { class: "sec-title" }, agents.length ? "Templates" : "Start from a template"));
+    const cards = h("div", { class: "cards two" });
+    for (const t of TEMPLATES) {
+      cards.append(h("button", { class: "card suggest", type: "button", onclick: () => H.editAgent(null, t) },
+        h("b", {}, icon(t.icon), t.name), h("span", {}, t.instructions.split(". ")[0] + ".")));
+    }
+    wrap.append(cards);
     const runs = S.runs || [];
     if (runs.length) {
       wrap.append(h("div", { class: "sec-title" }, "Runs"));

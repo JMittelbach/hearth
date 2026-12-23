@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from kopernikus import agent as agent_mod
-from kopernikus import config, sandbox, server
+from kopernikus import config, sandbox, server, store
 from kopernikus.agents import AgentStore
 from kopernikus.tools import Workspace, run_tool
 
@@ -311,9 +311,9 @@ class SaveOrderTest(HubCase):
         hub = self.hub([])
         s = hub.create(str(self.ws))
         s.title = "new"
-        s.save('{"title": "new"}', version=5)
-        s.save('{"title": "old"}', version=3)
-        self.assertIn("new", s.path.read_text())
+        s.save(store.dump({"id": s.id}, {"title": "new"}), version=5)
+        s.save(store.dump({"id": s.id}, {"title": "old"}), version=3)
+        self.assertEqual(store.read(s.path)["title"], "new")
 
 
 if __name__ == "__main__":

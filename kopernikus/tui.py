@@ -5,6 +5,7 @@ import asyncio
 import functools
 import os
 import platform
+import random
 import select
 import shutil
 import subprocess
@@ -31,10 +32,10 @@ from prompt_toolkit.output.color_depth import ColorDepth
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 
-from . import __version__, config, models
+from . import __version__, config, mascot, models
 from .platform_util import open_url
 from .tui_client import Api, ApiError, EventStream
-from .tui_render import (EFFORT_INFO, EFFORTS, MODES, SPINNER, Look, Renderer, activity_label,
+from .tui_render import (EFFORT_INFO, EFFORTS, FUN_KINDS, MODES, SPINNER, TWINKLE, Look, Renderer, activity_label,
                          approval_decisions, approval_options, clip, dark_from_env, diff_counts,
                          effort_of, elapsed, fmt_tokens, mode_label, model_label, parse_mode,
                          parse_osc11, tilde)
@@ -44,6 +45,7 @@ COMMANDS = [
     ("/help", "Commands and keys"),
     ("/new", "Start a new chat"),
     ("/resume", "Continue an earlier chat in this folder"),
+    ("/rename", "Give this chat a new name"),
     ("/model", "Choose the model"),
     ("/effort", "How long the model thinks: off, low, medium, high"),
     ("/mode", "Read only, Auto-edit or Approve for me"),
@@ -55,6 +57,7 @@ COMMANDS = [
     ("/quit", "Exit"),
 ]
 ALIASES = {"/exit": "/quit", "/q": "/quit", "/clear": "/new", "/?": "/help"}
+EXIT_WORDS = ("exit", "quit")   # typed alone, as in a shell, they end kop
 ARGS = {
     "/mode": [("read", MODES["ask"][0]), ("auto", MODES["edits"][0]), ("full", MODES["all"][0])],
     "/effort": [(e, EFFORT_INFO[e][1]) for e in EFFORTS],
@@ -71,7 +74,7 @@ KEYS = [
     ("ctrl+v", "paste an image"),
     ("↑ ↓", "earlier messages"),
     ("ctrl+c", "clear the input · press twice to exit"),
-    ("ctrl+d", "exit"),
+    ("ctrl+d", "exit · or type exit"),
 ]
 MODE_CYCLE = ["ask", "edits", "all"]
 
@@ -146,22 +149,38 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 def image_file(text: str):
     """The path in pasted or dropped text if it is one image file (terminals paste dropped
     files as paths, sometimes quoted or with escaped spaces)."""
-    t = (text or "").strip()
-    if not t or "\n" in t:
-        return None
-    if len(t) > 1 and t[0] == t[-1] and t[0] in "'\"":
-        t = t[1:-1]
-    if t.startswith("file://"):
-        from urllib.parse import unquote
-        t = unquote(t[7:])
-    t = t.replace("\\ ", " ")
-    p = Path(t).expanduser()
-    try:
-        if p.suffix.lower() in IMAGE_TYPES and p.is_file() and p.stat().st_size < 30_000_000:
-            return p
-    except OSError:
-        return None
+    got = dropped_files(text)
+    if got and len(got) == 1 and got[0].suffix.lower() in IMAGE_TYPES:
+        return got[0]
     return None
+
+
+def dropped_files(text: str):
+    """The files in pasted text when it is nothing but paths of existing files: what a
+    terminal pastes when files are dropped on it (quoted, with escaped spaces, or as
+    file:// URLs). None for any other text."""
+    import shlex
+    from urllib.parse import unquote
+    t = (text or "").strip()
+    if not t or len(t) > 8000:
+        return None
+    try:
+        parts = shlex.split(t.replace("\n", " "))
+    except ValueError:
+        return None
+    out = []
+    for part in parts:
+        if part.startswith("file://"):
+            part = unquote(part[7:])
+        p = Path(part).expanduser()
+        try:
+            if not (p.is_absolute() or part.startswith("~")) or not p.is_file() or \
+                    p.stat().st_size > 50_000_000:
+                return None
+        except OSError:
+            return None
+        out.append(p)
+    return out or None
 
 
 def clipboard_image():
@@ -283,11 +302,13 @@ class TUI:
         self.flash = ("", "info", 0.0)
         self.ctrl_c_at = 0.0
         self.run_t0 = None
+        self._dragon_turn, self._dragon_at, self._dragon_last = None, None, -1e9
         self.job = None              # (label, t0) for slow commands like /commit
         self.loading = False         # a model is loading after /model
         self.dl_repo = None          # a model /model is downloading
         self.downloads = (status or {}).get("downloads") or {}
         self._status_at, self._status_busy, self._was_waiting = 0.0, False, False
+        self.memory, self._memory_at = None, 0.0
         self.commit_msg = None       # editing a commit message in the input
         self.branch = git_branch(workspace)
         self.conn = "connected"
@@ -428,6 +449,7 @@ class TUI:
             st = await self.call("GET", "/api/status", timeout=5)
             self.engine = st.get("engine") or self.engine
             self.downloads = st.get("downloads") or {}
+            self.memory = st.get("memory")
         except ApiError:
             pass
         finally:
@@ -436,13 +458,20 @@ class TUI:
     def _activity(self):
         p = self.r.p
         now = time.monotonic()
-        frame = SPINNER[int(now * 7) % len(SPINNER)]
+        playful = self.playful()
+        spin = TWINKLE if playful else SPINNER
+        frame = spin[int(now * 7) % len(spin)]
+        dragon = ""
         if self.chat.busy:
             label = activity_label(self.chat.run, self.chat.items, self.ws)
             if (self.chat.run or {}).get("phase") == "loading":
                 label = self._download_text() or label
             t0 = self.run_t0 or now
+            if playful and label in FUN_KINDS:       # "Stargazing…" instead of "Thinking…"
+                label = mascot.fun_verb(FUN_KINDS[label], t0, now, night=time.localtime().tm_hour < 5) + "…"
             tail = f" ({elapsed(now - t0)} · esc to interrupt)"
+            if playful:
+                dragon = self._dragon(t0, now, len(label) + len(tail) + 2)
         elif self.job:
             label, t0 = self.job
             tail = f" ({elapsed(now - t0)})"
@@ -458,8 +487,28 @@ class TUI:
             glow = max(0.0, 1.0 - abs(i - pos) / 4.0)
             frags.append((f"bold fg:{_mix(p['accent'], p['light'] if self.look.dark else '#c7b6ff', glow)}", ch))
         frags.append(("class:dim", tail))
+        if dragon:
+            frags.append(("", dragon))
         frags.append(("", "\n"))
         return frags
+
+    def playful(self) -> bool:
+        return self.server_cfg.get("playful", self.cfg.get("playful", True)) is not False
+
+    def _dragon(self, t0: float, now: float, used: int) -> str:
+        """Now and then, in a long turn, Kopernikus's dragon flies along the status line,
+        breathing a little fire: one roll per turn after 40 s, at most every 8 minutes."""
+        if self._dragon_turn != t0:
+            self._dragon_turn, self._dragon_at = t0, None
+            if random.random() < 0.3 and t0 - self._dragon_last > 480:
+                self._dragon_at = t0 + 40 + random.random() * 40
+                self._dragon_last = self._dragon_at
+        at = self._dragon_at
+        travel = min(30, self._width() - used - 6)
+        if at is None or not at <= now < at + 4.0 or travel < 8:
+            return ""
+        x = int((now - at) / 4.0 * travel)
+        return "  " + " " * (travel - x) + ("🔥" if 1.4 < now - at < 2.4 else "  ") + "🐉"
 
     def _preview(self):
         part = self.printer.partial()
@@ -555,6 +604,10 @@ class TUI:
         limit = self.server_cfg.get("max_context") or self.cfg.get("max_context") or 65536
         pct = int(round(100 * (meta.get("context_tokens") or 0) / limit))
         tail = f"{pct}% context"
+        m = self.memory
+        if m and m.get("total_gb"):
+            gb = lambda v: f"{round(v, 1):g}"
+            tail = f"RAM {gb(m['used_gb'])}/{gb(m['total_gb'])} GB · {tail}"
         text, level, until = self.flash
         if text and time.monotonic() < until:
             hints = [text, clip(text, 40)]
@@ -676,9 +729,9 @@ class TUI:
         @kb.add(Keys.BracketedPaste, filter=inp)
         def _(e):
             data = e.data.replace("\r\n", "\n").replace("\r", "\n")
-            f = image_file(data)
-            if f is not None:
-                self._task(self._attach_file(f))
+            got = dropped_files(data)
+            if got:
+                self._task(self._attach_files(got))
             else:
                 self.buffer.insert_text(data)
 
@@ -869,8 +922,12 @@ class TUI:
             return
         if not text.strip():
             return
-        self.buffer.reset(append_to_history=True)
         stripped = text.strip()
+        if stripped.lower() in EXIT_WORDS:
+            self.buffer.reset()
+            self._task(self.command("/quit"))
+            return
+        self.buffer.reset(append_to_history=True)
         if stripped.startswith("/") and "\n" not in stripped and not stripped.startswith("//"):
             self._task(self.command(stripped))
             return
@@ -899,25 +956,44 @@ class TUI:
         await self.attach_image(*got)
 
     async def _attach_file(self, path: Path):
-        data = await asyncio.get_running_loop().run_in_executor(None, path.read_bytes)
-        await self.attach_image(data, path.name, IMAGE_TYPES[path.suffix.lower()])
+        await self._attach_files([path])
+
+    async def _attach_files(self, paths):
+        """Dropped files: images and files outside the project are attached; files inside
+        the project are mentioned by path (the model reads them itself)."""
+        import mimetypes
+        root = Path(self.ws).expanduser().resolve()
+        for path in paths:
+            try:
+                rel = path.resolve().relative_to(root)
+            except (OSError, ValueError):
+                rel = None
+            if rel is not None and path.suffix.lower() not in IMAGE_TYPES:
+                self.buffer.insert_text(f"`{rel.as_posix()}` ")
+                continue
+            data = await asyncio.get_running_loop().run_in_executor(None, path.read_bytes)
+            mime = IMAGE_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or ""
+            await self.attach_image(data, path.name, mime)
 
     async def attach_image(self, data: bytes, name: str, mime: str):
+        """Upload an image or a file for the next message (a tag in the input marks it)."""
         await self.ensure_session()
-        n = len(self.images) + 1
+        image = mime in IMAGE_TYPES.values()
+        n = sum(1 for t in self.images if t.startswith("[Image" if image else "[File")) + 1
         try:
             res = await asyncio.get_running_loop().run_in_executor(
-                None, self.api.upload, self.sid, data, name, mime)
+                None, self.api.upload, self.sid, data, name, mime or "application/octet-stream")
         except ApiError as e:
             if e.status in (404, 405):
-                self.note("This Kopernikus service cannot take images yet. Update it with: kop update", "warn")
+                self.note("This Kopernikus service cannot take attachments yet. Update it with: kop update", "warn")
             else:
-                self.note(f"Could not attach the image: {e}", "error")
+                self.note(f"Could not attach {name}: {e}", "error")
             return
-        tag = f"[Image #{n}]"
+        tag = f"[Image #{n}]" if res.get("kind", "image") == "image" else f"[File #{n}: {name}]"
         self.images[tag] = res.get("id")
         self.buffer.insert_text(tag + " ")
-        self.set_flash(f"Attached {name} ({max(1, len(data) // 1024)} KB)", "ok")
+        size = f"{max(1, len(data) // 1024)} KB" if len(data) < 1_000_000 else f"{len(data) / 1e6:.1f} MB"
+        self.set_flash(f"Attached {name} ({size})", "ok")
 
     # -- commands
 
@@ -926,7 +1002,8 @@ class TUI:
         cmd = ALIASES.get(cmd.lower(), cmd.lower())
         arg = arg.strip()
         handler = {
-            "/help": self.c_help, "/new": self.c_new, "/resume": self.c_resume, "/model": self.c_model,
+            "/help": self.c_help, "/new": self.c_new, "/resume": self.c_resume, "/rename": self.c_rename,
+            "/model": self.c_model,
             "/effort": self.c_effort, "/mode": self.c_mode, "/compact": self.c_compact,
             "/diff": self.c_diff, "/commit": self.c_commit, "/status": self.c_status,
             "/web": self.c_web, "/quit": self.c_quit,
@@ -955,6 +1032,18 @@ class TUI:
         self.chat = Chat()
         self.printer = Printer(self.chat, self.r, self.ws)
         self.emit(self.r.separator("New chat"))
+
+    async def c_rename(self, arg):
+        title = " ".join(arg.split()).strip("\"'“”")
+        if not self.sid:
+            self.note("The chat starts with your first message; rename it after that.", "info")
+            return
+        if not title:
+            self.note("Type the new name after the command: /rename Fix the login test", "info")
+            return
+        meta = await self.call("PATCH", f"/api/sessions/{self.sid}", {"title": title})
+        self.chat.session = {**(self.chat.session or {}), **(meta or {})}
+        self.note(f"Renamed the chat to “{(meta or {}).get('title') or title}”.", "info")
 
     async def c_resume(self, arg):
         sessions = await self.call("GET", f"/api/sessions?workspace={_q(self.ws)}&kind=chat")
@@ -997,7 +1086,10 @@ class TUI:
                 return
             self._confirm_download(repo, data)
             return
-        rows = [m["id"] for m in local] + [m["id"] for m in data.get("catalog") or [] if m["id"] not in installed]
+        order = {"fits": 0, "unknown": 0, "tight": 1, "too_big": 2}
+        offered = sorted((m for m in data.get("catalog") or [] if m["id"] not in installed),
+                         key=lambda m: order.get(m.get("fit"), 0))     # stable: the catalog order within
+        rows = [m["id"] for m in local] + [m["id"] for m in offered]
         cat = {m["id"]: m for m in data.get("catalog") or []}
         opts = []
         for repo in rows:
@@ -1018,10 +1110,18 @@ class TUI:
                 detail = "downloading · " + models.download_line(d)
             else:
                 detail = ("continue the download" if m.get("partial") else "download") + f" {m['size_gb']:.1f} GB"
-                if m.get("fit") != "fits" and models.fit_text(m):
+                if m.get("fit") in ("tight", "too_big") and models.fit_text(m):
                     detail += " · " + models.fit_text(m)
+                elif m.get("speed"):
+                    detail += " · " + models.SPEEDS[m["speed"]].lower() + " here"
+                if m.get("tools") == "basic":
+                    detail += " · weaker with tools"
+                if m.get("update"):
+                    detail += " · needs kop update"
                 if m.get("new"):
                     detail += " · new"
+                if m.get("maker"):
+                    detail = f"{m['maker']} · {detail}"
             opts.append((self._name(repo), detail, False))
         sel = rows.index(current) if current in rows else 0
 
@@ -1038,7 +1138,9 @@ class TUI:
         m = models.entry(repo)
         size = f"{m['size_gb']:.1f} GB" if m else "its size is shown once it starts"
         detail = f"{size}, then Kopernikus switches to it"
-        if m and models.fit(m["size_gb"], data.get("memory_gb") or 0) not in ("fits", "unknown"):
+        seen = next((x for x in data.get("catalog") or [] if x["id"] == repo), None)
+        if m and (seen.get("fit") if seen else models.fit(m["size_gb"], data.get("memory_gb") or 0)) \
+                not in ("fits", "unknown", None):
             detail += f" · needs about {models.need_gb(m['size_gb'])} GB of memory"
 
         async def pick(value, c):
@@ -1260,6 +1362,10 @@ class TUI:
                 self._status_at = time.monotonic()
                 self._was_waiting = waiting
                 self.app.create_background_task(self._refresh_status())
+            elif not self._status_busy and time.monotonic() - self._memory_at > 3:
+                # The memory meter (when it is on in the settings) follows every few seconds.
+                self._memory_at = self._status_at = time.monotonic()
+                self.app.create_background_task(self._refresh_status())
             live = self._show_activity() or self.printer.partial() is not None or time.monotonic() < self.flash[2] + 0.2
             self.app.invalidate()
             await asyncio.sleep(0.1 if live else 0.5)
@@ -1313,7 +1419,7 @@ def run(cfg: dict, prompt: str | None = None, workspace: str | None = None) -> i
     engine = status.get("engine") or {}
     tui = TUI(cfg, api, ws, look, status, server_cfg, prompt=prompt)
     sys.stdout.write(r.header(status.get("version", __version__), engine.get("model") or cfg.get("model", ""),
-                              tui.mode, ws, tui.branch))
+                              tui.mode, ws, tui.branch, day=mascot.fun_day() if tui.playful() else None))
     if engine.get("state") == "error" and engine.get("error"):
         sys.stdout.write(r.note(f"The model could not be loaded: {engine['error']}", "error"))
     elif engine.get("local") is False and engine.get("state") == "idle":

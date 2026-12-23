@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440" role="img" aria-labelledby="title desc">
 <title id="title">Models in Kopernikus</title>
-<desc id="desc">Six model cards: Qwen3.5 9B, 4 bit, 6 GB, needs 16 GB of memory, in use and the default; Qwen4 35B-A3B, 3 bit, 25.2 GB, needs 48 GB of memory, new and downloading at 60 percent; Qwen3.5 35B-A3B, 20.4 GB, 36 GB of memory; Qwen3 Coder 30B-A3B, 17.2 GB, 32 GB of memory; Qwen3.5 4B and 2B for 8 GB of memory. Next to them a terminal runs kop pull qwen4 with a pixel progress bar and kop models lists the models. In the app the model menu has Get more models; in the terminal there are /model and kop pull.</desc>
+<desc id="desc">Six model cards: Qwen3.5 9B, 4 bit, 6 GB, needs 16 GB of memory, in use and the default; Qwen4 35B-A3B, 3 bit, 25.2 GB, needs 48 GB of memory, new and downloading at 60 percent; Devstral Small 2 24B by Mistral AI, 15.1 GB, 32 GB of memory; Gemma 4 26B-A4B by Google, 15.4 GB, 32 GB of memory; DeepSeek R1 8B, 4.6 GB, 16 GB of memory; gpt-oss 20B by OpenAI, 12.1 GB, 32 GB of memory. Next to them a terminal runs kop pull qwen4 with a pixel progress bar and kop models lists the models. In the app the model menu has Get more models; in the terminal there are /model and kop pull.</desc>
 <style>text{font-family:Arial,Helvetica,sans-serif;fill:#edf0f5}.heading{font-size:24px;font-weight:700}.body{font-size:16px;fill:#b9c1cf}.name{font-size:17px;font-weight:700}.meta{font-size:14px;fill:#b9c1cf}.tag{font-size:12px;font-weight:700;letter-spacing:.04em}.mono{font-family:Menlo,Consolas,monospace;font-size:13.5px;fill:#d7dbe3}.dim{fill:#8a91a0}.prompt{fill:#cdb0ff}.ok{fill:#73c991}.note{font-size:14px;fill:#b9c1cf}</style>
 <path fill="#12151b" d="M12 0h976v6h6v6h6v416h-6v6h-6v6H12v-6h-6v-6H0V12h6v-6h6z"/>
 <g shape-rendering="crispEdges">
@@ -74,7 +74,7 @@
 <rect x="935" y="384" width="3" height="3" fill="#241a45"/><rect x="932" y="387" width="3" height="3" fill="#241a45"/><rect x="935" y="387" width="3" height="3" fill="#a78bfa"/><rect x="938" y="387" width="3" height="3" fill="#241a45"/><rect x="932" y="390" width="3" height="3" fill="#241a45"/><rect x="935" y="390" width="6" height="3" fill="#a78bfa"/><rect x="941" y="390" width="3" height="3" fill="#241a45"/><rect x="929" y="393" width="3" height="3" fill="#241a45"/><rect x="932" y="393" width="3" height="3" fill="#a78bfa"/><rect x="935" y="393" width="3" height="3" fill="#7c4dff"/><rect x="938" y="393" width="3" height="3" fill="#ffd166"/><rect x="941" y="393" width="3" height="3" fill="#7c4dff"/><rect x="944" y="393" width="3" height="3" fill="#241a45"/><rect x="929" y="396" width="3" height="3" fill="#241a45"/><rect x="932" y="396" width="15" height="3" fill="#7c4dff"/><rect x="947" y="396" width="3" height="3" fill="#241a45"/><rect x="926" y="399" width="3" height="3" fill="#241a45"/><rect x="929" y="399" width="21" height="3" fill="#7c4dff"/><rect x="950" y="399" width="3" height="3" fill="#241a45"/><rect x="962" y="399" width="6" height="3" fill="#241a45"/><rect x="923" y="402" width="33" height="3" fill="#241a45"/><rect x="959" y="402" width="3" height="3" fill="#241a45"/><rect x="962" y="402" width="6" height="3" fill="#cfe8ff"/><rect x="929" y="405" width="3" height="3" fill="#241a45"/><rect x="932" y="405" width="15" height="3" fill="#f6c9a4"/><rect x="947" y="405" width="3" height="3" fill="#241a45"/><rect x="956" y="405" width="3" height="3" fill="#241a45"/><rect x="959" y="405" width="3" height="3" fill="#e8b86a"/><rect x="962" y="405" width="3" height="3" fill="#b07a3c"/><rect x="965" y="405" width="3" height="3" fill="#241a45"/><rect x="929" y="408" width="3" height="3" fill="#241a45"/><rect x="932" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="935" y="408" width="3" height="3" fill="#241a45"/><rect x="938" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="941" y="408" width="3" height="3" fill="#241a45"/><rect x="944" y="408" width="3" height="3" fill="#f6c9a4"/><rect x="947" y="408" width="3" height="3" fill="#241a45"/><rect x="953" y="408" width="3" height="3" fill="#241a45"/><rect x="956" y="408" width="3" height="3" fill="#e8b86a"/><rect x="959" y="408" width="3" height="3" fill="#b07a3c"/><rect x="962" y="408" width="3" height="3" fill="#241a45"/><rect x="929" y="411" width="3" height="3" fill="#241a45"/><rect x="932" y="411" width="3" height="3" fill="#ee9f8f"/><rect x="935" y="411" width="9" height="3" fill="#f6c9a4"/><rect x="944" y="411" width="3" height="3" fill="#ee9f8f"/><rect x="947" y="411" width="6" height="3" fill="#241a45"/><rect x="953" y="411" width="6" height="3" fill="#ffd166"/><rect x="959" y="411" width="3" height="3" fill="#241a45"/><rect x="932" y="414" width="3" height="3" fill="#241a45"/><rect x="935" y="414" width="9" height="3" fill="#f6c9a4"/><rect x="944" y="414" width="6" height="3" fill="#241a45"/><rect x="950" y="414" width="3" height="3" fill="#e8b86a"/><rect x="953" y="414" width="3" height="3" fill="#b07a3c"/><rect x="956" y="414" width="3" height="3" fill="#241a45"/><rect x="929" y="417" width="3" height="3" fill="#241a45"/><rect x="932" y="417" width="15" height="3" fill="#5b34d6"/><rect x="947" y="417" width="3" height="3" fill="#e8b86a"/><rect x="950" y="417" width="3" height="3" fill="#b07a3c"/><rect x="953" y="417" width="3" height="3" fill="#241a45"/><rect x="926" y="420" width="3" height="3" fill="#241a45"/><rect x="929" y="420" width="3" height="3" fill="#5b34d6"/><rect x="932" y="420" width="3" height="3" fill="#8b5cf6"/><rect x="935" y="420" width="9" height="3" fill="#5b34d6"/><rect x="944" y="420" width="3" height="3" fill="#e8b86a"/><rect x="947" y="420" width="3" height="3" fill="#f6c9a4"/><rect x="950" y="420" width="3" height="3" fill="#241a45"/><rect x="926" y="423" width="3" height="3" fill="#241a45"/><rect x="929" y="423" width="3" height="3" fill="#5b34d6"/><rect x="932" y="423" width="3" height="3" fill="#8b5cf6"/><rect x="935" y="423" width="9" height="3" fill="#5b34d6"/><rect x="944" y="423" width="3" height="3" fill="#b07a3c"/><rect x="947" y="423" width="3" height="3" fill="#5b34d6"/><rect x="950" y="423" width="3" height="3" fill="#241a45"/><rect x="926" y="426" width="3" height="3" fill="#241a45"/><rect x="929" y="426" width="21" height="3" fill="#5b34d6"/><rect x="950" y="426" width="3" height="3" fill="#241a45"/><rect x="929" y="429" width="6" height="3" fill="#3a2a6e"/><rect x="935" y="429" width="3" height="3" fill="#241a45"/><rect x="941" y="429" width="3" height="3" fill="#241a45"/><rect x="944" y="429" width="6" height="3" fill="#3a2a6e"/>
 </g>
 <text x="28" y="44" class="heading">Pick a model, Kopernikus downloads it</text>
-<text x="28" y="74" class="body">Qwen3.5 and Qwen4 from Hugging Face. Kopernikus checks what fits the memory of your computer.</text>
+<text x="28" y="74" class="body">Qwen, Mistral, DeepSeek, Gemma, gpt-oss, Inkling and more. Kopernikus sees what fits your computer.</text>
 <text x="74" y="130" class="name">Qwen3.5 9B</text>
 <text x="74" y="152" class="meta">4-bit · 6.0 GB · 16 GB memory</text>
 <text x="275" y="126" class="tag" text-anchor="middle" style="fill:#cdb0ff">IN USE</text>
@@ -83,24 +83,24 @@
 <text x="382" y="152" class="meta">3-bit · 25.2 GB · 48 GB memory</text>
 <text x="591" y="126" class="tag" text-anchor="middle" style="fill:#cdb0ff">NEW</text>
 <text x="566" y="173" class="meta" style="fill:#cdb0ff">60 %</text>
-<text x="74" y="226" class="name">Qwen3.5 35B-A3B</text>
-<text x="74" y="248" class="meta">4-bit · 20.4 GB · 36 GB memory</text>
-<text x="74" y="268" class="meta dim">download</text>
-<text x="382" y="226" class="name">Qwen3 Coder 30B-A3B</text>
-<text x="382" y="248" class="meta">4-bit · 17.2 GB · 32 GB memory</text>
-<text x="382" y="268" class="meta dim">download</text>
-<text x="74" y="322" class="name">Qwen3.5 4B</text>
-<text x="74" y="344" class="meta">4-bit · 3.1 GB · 8 GB memory</text>
-<text x="74" y="364" class="meta dim">download</text>
-<text x="382" y="322" class="name">Qwen3.5 2B</text>
-<text x="382" y="344" class="meta">4-bit · 1.8 GB · 8 GB memory</text>
-<text x="382" y="364" class="meta dim">download</text>
+<text x="74" y="226" class="name">Devstral Small 2 24B</text>
+<text x="74" y="248" class="meta">4-bit · 15.1 GB · 32 GB memory</text>
+<text x="74" y="268" class="meta dim">Mistral AI · download</text>
+<text x="382" y="226" class="name">Gemma 4 26B-A4B</text>
+<text x="382" y="248" class="meta">4-bit · 15.4 GB · 32 GB memory</text>
+<text x="382" y="268" class="meta dim">Google · download</text>
+<text x="74" y="322" class="name">DeepSeek R1 8B</text>
+<text x="74" y="344" class="meta">4-bit · 4.6 GB · 16 GB memory</text>
+<text x="74" y="364" class="meta dim">DeepSeek · download</text>
+<text x="382" y="322" class="name">gpt-oss 20B</text>
+<text x="382" y="344" class="meta">4-bit · 12.1 GB · 32 GB memory</text>
+<text x="382" y="364" class="meta dim">OpenAI · download</text>
 <text x="664" y="154" class="mono" xml:space="preserve"><tspan class="prompt">$</tspan> kop pull qwen4</text>
 <text x="664" y="178" class="mono" xml:space="preserve">Downloading Qwen4 35B-A3B 3-bit</text>
 <text x="664" y="226" class="mono" xml:space="preserve"><tspan class="dim">60 % · 15 GB of 25 GB · 6 min left</tspan></text>
 <text x="664" y="274" class="mono" xml:space="preserve"><tspan class="prompt">$</tspan> kop models</text>
 <text x="664" y="298" class="mono" xml:space="preserve"><tspan class="prompt">●</tspan> Qwen3.5 9B        6.0 GB</text>
 <text x="664" y="322" class="mono" xml:space="preserve">  Qwen4 35B-A3B    25.2 GB <tspan class="ok">new</tspan></text>
-<text x="664" y="346" class="mono" xml:space="preserve">  Qwen3.5 35B-A3B  20.4 GB</text>
+<text x="664" y="346" class="mono" xml:space="preserve">  GLM-4.7 Flash    16.9 GB</text>
 <text x="24" y="422" class="note">In the app: model menu → Get more models · in the terminal: /model or kop pull</text>
 </svg>

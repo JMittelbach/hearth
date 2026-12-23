@@ -2,7 +2,7 @@
   "name": "kopernikus",
   "displayName": "Kopernikus",
   "description": "A local coding agent for macOS and Linux, powered by MLX",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "local",
   "license": "UNLICENSED",
   "repository": { "type": "git", "url": "https://github.com/JMittelbach/kopernikus" },

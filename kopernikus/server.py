@@ -8,16 +8,17 @@ import hmac
 import json
 import logging
 import re
+import signal
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, config, explorer, gitops, models, platform_util, sandbox
+from . import __version__, config, dialects, explorer, gitops, latex, models, platform_util, sandbox, terminal
 from .agent import Busy, Hub, NotFound
 from .engine import Engine, model_capabilities
-from .streamparse import split_output
+
 
 log = logging.getLogger("kopernikus.server")
 WEB = Path(__file__).parent / "web"
@@ -33,12 +34,24 @@ ROUTES = [
     ("POST", r"/api/models/cancel", "cancel_download"),
     ("POST", r"/api/models/delete", "delete_model"),
     ("POST", r"/api/warm", "warm"),
+    ("GET", r"/api/storage", "storage"),
+    ("POST", r"/api/storage/cache/clear", "clear_cache"),
     ("GET", r"/api/fs", "fs"),
     ("GET", r"/api/projects", "projects"),
     ("GET", r"/api/files", "files"),
     ("POST", r"/api/files", "create_file"),
     ("GET", r"/api/file", "file"),
+    ("POST", r"/api/file/save", "save_file"),
+    ("GET", r"/api/raw", "raw"),
+    ("GET", r"/api/latex", "latex_info"),
+    ("POST", r"/api/latex", "latex"),
     ("POST", r"/api/open", "open_path"),
+    ("GET", r"/api/terminals", "list_terminals"),
+    ("POST", r"/api/terminals", "create_terminal"),
+    ("GET", r"/api/terminals/events", "terminal_events"),
+    ("POST", r"/api/terminals/(\w+)/input", "terminal_input"),
+    ("POST", r"/api/terminals/(\w+)/resize", "terminal_resize"),
+    ("DELETE", r"/api/terminals/(\w+)", "close_terminal"),
     ("GET", r"/api/git", "git_status"),
     ("GET", r"/api/git/diff", "git_diff"),
     ("POST", r"/api/git/commit", "git_commit"),
@@ -61,6 +74,7 @@ ROUTES = [
     ("POST", r"/api/sessions/(\w+)/compact", "compact"),
     ("GET", r"/api/sessions/(\w+)/events", "events"),
     ("POST", r"/api/sessions/(\w+)/attachments", "attach"),
+    ("POST", r"/api/sessions/(\w+)/attachments/path", "attach_path"),
     ("GET", r"/api/sessions/(\w+)/attachments/(\w+)", "attachment"),
 ]
 ROUTES = [(m, re.compile(p + r"/?$"), h) for m, p, h in ROUTES]
@@ -95,6 +109,23 @@ def _template_of(snapshot: Path) -> str:
         return ""
 
 
+def _attachment_sizes() -> dict:
+    """{chat id: (files, bytes)} of the images and files attached to chats."""
+    out = {}
+    try:
+        folders = [d for d in config.ATTACH_DIR.iterdir() if d.is_dir()]
+    except OSError:
+        return out
+    for d in folders:
+        n = b = 0
+        for f in d.iterdir():
+            if f.is_file() and not f.name.endswith(".name"):
+                n += 1
+                b += f.stat().st_size
+        out[d.name] = (n, b)
+    return out
+
+
 def local_models(max_age: float = 30.0) -> list:
     """MLX models in the Hugging Face cache (the scan is cached for a few seconds)."""
     if time.time() - _models_cache["at"] < max_age:
@@ -126,7 +157,8 @@ def _scan_models() -> list:
         if not ("quantization" in cfg or repo.repo_id.startswith("mlx-community/")):
             continue
         q = cfg.get("quantization") or {}
-        caps = model_capabilities(cfg, _template_of(rev.snapshot_path))
+        tmpl = _template_of(rev.snapshot_path)
+        caps = model_capabilities(cfg, tmpl, dialects.detect(tmpl))
         out.append({"id": repo.repo_id, "size_gb": round(repo.size_on_disk / 1e9, 1),
                     "bits": q.get("bits"), "type": cfg.get("model_type"), **caps})
     return sorted(out, key=lambda m: m["id"].lower())
@@ -182,12 +214,33 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _send_file(self, path: Path, ctype: str, extra: dict):
+        size = path.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            left = size
+            while left > 0:
+                chunk = f.read(min(left, 1 << 16))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def _json(self, data, code=200):
         self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
-    def _body(self) -> dict:
+    def _body(self, limit: int = 5_000_000) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 5_000_000:
+        if n > limit:
+            self.close_connection = True     # the body stays unread
             raise ValueError("Request too large")
         if not n:
             return {}
@@ -203,6 +256,9 @@ class Handler(BaseHTTPRequestHandler):
         self.query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         if method == "GET" and not url.path.startswith("/api/"):
             return self._static(url.path)
+        if url.path.startswith("/api/terminals") and \
+                (self.headers.get("Origin") or "").startswith("vscode-webview://"):
+            return self._json({"error": "The terminal is part of the web app only"}, 403)
         for m, rx, name in ROUTES:
             match = rx.match(url.path)
             if match and m == method:
@@ -276,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
         # sandbox: the kind this system offers; the "sandbox" setting says whether it is used.
         self._json({"version": __version__, "engine": self.server.engine.status(),
                     "system": platform_util.system_name(), "sandbox": sandbox.kind(),
-                    "downloads": self.server.downloads.status()})
+                    "downloads": self.server.downloads.status(),
+                    "memory": platform_util.memory_use() if self.server.cfg.get("show_memory") else None})
 
     def h_get_config(self):
         self._json(config.public(self.server.cfg))
@@ -287,15 +344,53 @@ class Handler(BaseHTTPRequestHandler):
         clean = {k: config.validate(k, v) for k, v in body.items()}
         cfg.update(clean)
         config.save(cfg)
+        if "disk_cache_gb" in clean:
+            self.server.engine.kv.trim()     # a smaller budget (or off) frees the space now
         self._json(config.public(cfg))
+
+    def h_storage(self):
+        """What Kopernikus keeps on this computer (Settings > Storage)."""
+        import shutil
+        chats = self.hub.list_sessions()
+        files = _attachment_sizes()
+        def size(m):
+            return (m.get("bytes") or 0) + files.get(m["id"], (0, 0))[1]
+        largest = sorted(chats, key=size, reverse=True)[:8]
+        installed = local_models()
+        logs = sum(p.stat().st_size for p in config.LOG_DIR.glob("*.log") if p.is_file()) \
+            if config.LOG_DIR.is_dir() else 0
+        try:
+            free = shutil.disk_usage(config.HOME).free
+        except OSError:
+            free = None
+        cache = self.server.engine.kv.usage()
+        self._json({
+            "home": _home_path(config.HOME),
+            "chats": {"count": len(chats), "bytes": sum(m.get("bytes") or 0 for m in chats),
+                      "raw_bytes": sum(m.get("raw_bytes") or m.get("bytes") or 0 for m in chats)},
+            "files": {"count": sum(n for n, _ in files.values()),
+                      "bytes": sum(b for _, b in files.values())},
+            "cache": {**cache, "budget_gb": self.server.cfg.get("disk_cache_gb", 0)},
+            "models": {"count": len(installed),
+                       "bytes": int(sum(m.get("size_gb") or 0 for m in installed) * 1e9),
+                       "location": _home_path(models.hub_cache())},
+            "logs": {"bytes": logs},
+            "free_bytes": free,
+            "largest": [{"id": m["id"], "title": m["title"], "workspace": m["workspace"],
+                         "kind": m["kind"], "updated": m["updated"], "bytes": size(m)}
+                        for m in largest],
+        })
+
+    def h_clear_cache(self):
+        self._json({"ok": True, "freed": self.server.engine.kv.clear()})
 
     def h_models(self):
         """Downloaded models, the catalog with what fits this computer, and downloads."""
         installed = local_models(max_age=0 if self.query.get("fresh") else 30.0)
         mem = models.memory_gb()
         self._json({"models": installed, "current": self.server.engine.status()["model"],
-                    "catalog": models.catalog_view({m["id"] for m in installed}, mem),
-                    "recommended": models.recommended(mem), "downloads": self.server.downloads.status(),
+                    **models.overview({m["id"] for m in installed}, mem),
+                    "downloads": self.server.downloads.status(),
                     "memory_gb": mem, "free_gb": models.free_disk_gb(), "cache": _home_path(models.hub_cache())})
 
     def h_load_model(self):
@@ -378,7 +473,45 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_file(self):
         root = self._project(self.query.get("root"))
-        self._json(explorer.read_file(root, self.query.get("path") or ""))
+        rel = self.query.get("path") or ""
+        if self.query.get("meta"):      # only whether it changed (the editor asks often)
+            return self._json(explorer.file_meta(root, rel))
+        self._json(explorer.read_file(root, rel))
+
+    def h_save_file(self):
+        b = self._body(limit=4 * explorer.MAX_SAVE)      # JSON escapes make text longer
+        root = self._project(b.get("root"))
+        try:
+            r = explorer.write_file(root, str(b.get("path") or ""), b.get("content"),
+                                    b.get("version") or None, "crlf" if b.get("eol") == "crlf" else "lf",
+                                    bool(b.get("force")))
+        except explorer.Conflict as e:
+            return self._json({"error": str(e), "conflict": True, "version": e.version}, 409)
+        self._json(r)
+
+    def h_raw(self):
+        """A PDF or picture of the project, for the editor's viewer. Only for this
+        server's own pages: another site must not even learn that a file exists."""
+        if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+            return self._json({"error": "forbidden"}, 403)
+        root = self._project(self.query.get("root"))
+        path, ctype = explorer.raw_file(root, self.query.get("path") or "")
+        csp = "frame-ancestors 'self'"
+        if ctype == "image/svg+xml":     # never runs a script that the picture carries
+            csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; " + csp
+        safe = re.sub(r'[^\w.\- ]', "_", path.name) or "file"
+        self._send_file(path, ctype, {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
+                                      "Content-Security-Policy": csp,
+                                      "Content-Disposition": f'inline; filename="{safe}"'})
+
+    def h_latex_info(self):
+        found = latex.engines()
+        self._json({"engines": found, "hint": None if found else latex.install_hint()})
+
+    def h_latex(self):
+        b = self._body()
+        root = self._project(b.get("root"))
+        self._json(latex.compile(root, str(b.get("path") or "")))
 
     def h_open_path(self):
         b = self._body()
@@ -394,6 +527,57 @@ class Handler(BaseHTTPRequestHandler):
         if not opened:
             raise ValueError("Could not open it")
         self._json({"ok": True})
+
+    # ------------------------------------------------------------------ terminals (web app)
+
+    def h_list_terminals(self):
+        self._json({"terminals": terminal.listing()})
+
+    def h_create_terminal(self):
+        b = self._body()
+        cwd = self._project(b.get("root")) if b.get("root") else str(Path.home())
+        if not Path(cwd).is_dir():
+            cwd = str(Path.home())
+        self._json(terminal.create(cwd, b.get("cols"), b.get("rows"),
+                                   self.server.cfg.get("terminal_shell")), 201)
+
+    def h_terminal_input(self, tid):
+        data = self._body(limit=4_000_000).get("data")
+        if not isinstance(data, str):
+            raise ValueError("data must be text")
+        terminal.get(tid).write(data.encode("utf-8", errors="replace"))
+        self._json({"ok": True})
+
+    def h_terminal_resize(self, tid):
+        b = self._body()
+        terminal.get(tid).resize(b.get("cols"), b.get("rows"))
+        self._json({"ok": True})
+
+    def h_close_terminal(self, tid):
+        terminal.close(tid)
+        self._json({"ok": True})
+
+    def h_terminal_events(self):
+        """One stream with the output of every terminal. ?since=id:offset,... resumes."""
+        pos = {}
+        for part in (self.query.get("since") or "").split(","):
+            tid, _, off = part.partition(":")
+            if tid and off.isdigit():
+                pos[tid] = int(off)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+        seen = {}
+        while True:
+            evs = terminal.events(pos, seen, 15)
+            if not evs:
+                self.wfile.write(b": ping\n\n")
+            for ev in evs:
+                self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+            self.wfile.flush()
 
     # ------------------------------------------------------------------ git
 
@@ -426,7 +610,7 @@ class Handler(BaseHTTPRequestHandler):
             "git-" + uuid.uuid4().hex[:8], [{"role": "user", "content": COMMIT_PROMPT.format(changes=changes)}],
             None, {"thinking": False, "max_tokens": 300, "temperature": 0.3, "no_cache": True},
             lambda piece: None, lambda: False)
-        msg = gitops.clean_message(split_output(res["text"], "</think>" in res["text"])["text"])
+        msg = gitops.clean_message(dialects.split_result(res)["text"])
         if not msg:
             raise ValueError("The model did not write a message. Try again.")
         self._json({"message": msg})
@@ -507,17 +691,30 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_attach(self, sid):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 20_000_000:
-            raise ValueError("The image is larger than 20 MB")
+        if n > 50_000_000:
+            self.close_connection = True     # the body stays unread
+            raise ValueError("The file is larger than 50 MB")
         data = self.rfile.read(n) if n else b""
         name = unquote(self.headers.get("X-Filename") or "")
         self._json(self.hub.save_attachment(sid, data, self.headers.get("Content-Type", ""), name), 201)
 
+    def h_attach_path(self, sid):
+        self._json(self.hub.attach_path(sid, str(self._body().get("path") or "")), 201)
+
     def h_attachment(self, sid, aid):
         p = self.hub.attachment_path(sid, aid)
         ctype = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif",
-                 "webp": "image/webp"}[p.suffix[1:]]
-        self._send(200, p.read_bytes(), ctype, {"Cache-Control": "private, max-age=86400"})
+                 "webp": "image/webp"}.get(p.suffix[1:])
+        headers = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
+        if ctype is None:       # any other file only ever downloads, never renders here
+            try:
+                name = p.with_suffix(".name").read_text(encoding="utf-8")[:120]
+            except (OSError, UnicodeDecodeError):
+                name = p.name
+            ctype = "application/octet-stream"
+            safe = re.sub(r'[^\w.\- ]', "_", name) or "file"
+            headers["Content-Disposition"] = f'attachment; filename="{safe}"'
+        self._send(200, p.read_bytes(), ctype, headers)
 
     def h_queue_action(self, sid, qid):
         self._json(self.hub.queue_action(sid, qid, self._body().get("action", "")))
@@ -594,15 +791,59 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         self.downloads.stop_all()
+        terminal.close_all()
         super().server_close()
+
+    def handle_error(self, request, client_address):
+        """A browser that drops a connection (a closed tab, a reload) is normal and stays
+        out of the log; anything else is logged with its traceback."""
+        import sys
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        log.exception("request from %s failed", client_address[0] if client_address else "?")
+
+    def shutdown_gracefully(self):
+        """Before the process ends: chats are saved after every change already; the
+        model caches go to disk so chats continue at full speed after a restart."""
+        self.downloads.stop_all()
+        if not self.engine.flush(timeout=8):
+            log.warning("the model was still busy; some caches were not saved")
+
+
+def trim_log(path: Path, limit: int = 8 << 20, keep: int = 1 << 20):
+    """launchd and systemd only ever append to the service log: keep its last megabyte
+    once it grows past `limit`."""
+    try:
+        if path.stat().st_size <= limit:
+            return
+        with open(path, "r+b") as f:
+            f.seek(-keep, 2)
+            tail = f.read()
+            tail = tail[tail.find(b"\n") + 1:]
+            f.seek(0)
+            f.write(tail)
+            f.truncate()
+    except OSError:
+        pass
 
 
 def serve(cfg: dict):
+    trim_log(config.LOG_DIR / "kopernikus.log")
     srv = Server(cfg)
     log.info("Kopernikus %s on http://%s:%d", __version__, cfg["host"], cfg["port"])
+
+    def on_term(signum, frame):     # launchd and systemd stop services with SIGTERM
+        raise KeyboardInterrupt
+    try:
+        signal.signal(signal.SIGTERM, on_term)
+    except ValueError:              # not the main thread (tests)
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        srv.server_close()
+        try:
+            srv.shutdown_gracefully()
+        finally:
+            srv.server_close()

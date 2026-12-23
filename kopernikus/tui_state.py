@@ -178,7 +178,7 @@ class Printer:
         kind = it.get("type")
         if kind == "user":
             return self.r.user(it.get("text") or "", steered=bool(it.get("steered")),
-                               images=it.get("images")), True
+                               images=it.get("images"), files=it.get("files")), True
         if kind == "assistant":
             return self._assistant(it)
         if kind == "tool":
