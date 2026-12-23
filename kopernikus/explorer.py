@@ -34,6 +34,17 @@ def confine(root: str, rel: str | None) -> Path:
     return p
 
 
+def inside_git(root: str, p: Path) -> bool:
+    """Does the resolved path lie in a .git folder of the project (any case: macOS
+    folders ignore it; through a symlink too)? Writing there could make git run code."""
+    base = Path(root).expanduser().resolve()
+    try:
+        parts = p.resolve().relative_to(base).parts
+    except ValueError:
+        return False
+    return any(x.lower() == ".git" for x in parts)
+
+
 def _git_status(root: str) -> tuple:
     """(abs path -> code, folder -> code of its most important change), cached for a
     moment (directory expansions come in bursts)."""
@@ -135,9 +146,11 @@ def create(root: str, rel: str, is_dir: bool) -> dict:
     parts = rel.split("/") if rel else []
     if not parts or any(x in ("", ".", "..") or x != x.strip() for x in parts):
         raise ValueError(f"Give a name for the new {kind}")
-    if ".git" in parts or any(ord(ch) < 32 for ch in rel):
+    if any(x.lower() == ".git" for x in parts) or any(ord(ch) < 32 for ch in rel):
         raise ValueError(f"That is not a name for a {kind}")
     p = confine(root, rel)
+    if inside_git(root, p):
+        raise ValueError(f"That is not a name for a {kind}")
     if p.exists() or p.is_symlink():
         raise ValueError(f"{rel} already exists")
     if is_dir:
@@ -228,11 +241,13 @@ def write_file(root: str, rel: str, content: str, version: str | None = None,
     parts = rel.split("/") if rel else []
     if not parts or any(x in ("", ".", "..") for x in parts):
         raise ValueError("Give the path of the file")
-    if ".git" in parts:
+    if any(x.lower() == ".git" for x in parts):
         raise ValueError("Kopernikus does not write inside .git")
     if not isinstance(content, str):
         raise ValueError("content must be text")
     p = confine(root, rel)
+    if inside_git(root, p):
+        raise ValueError("Kopernikus does not write inside .git")
     if p.exists() and not p.is_file():
         raise ValueError(f"Not a file: {rel}")
     if not force:

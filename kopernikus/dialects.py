@@ -590,8 +590,29 @@ class Llama(Dialect):
     def in_tool_call(self, text):
         return text.lstrip().startswith(("{", "<|python_tag|>"))
 
+    def split(self, raw, opened=None):
+        # A reply that starts with "{" may just be JSON the user asked for (a package.json):
+        # it is a call only when it looks like one.
+        parts = super().split(raw, opened)
+        tool = parts["tool"]
+        if tool and "<|python_tag|>" not in tool and not _looks_like_call(tool):
+            parts["text"] = "\n\n".join(x for x in (parts["text"], tool.strip()) if x)
+            parts["tool"] = ""
+        return parts
+
     def template_kwargs(self, thinking):
         return {}
+
+
+def _looks_like_call(text: str) -> bool:
+    """{"name": "...", "parameters"/"arguments": {...}} (or a list of those)?"""
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text.strip())
+    except ValueError:
+        return False
+    first = obj[0] if isinstance(obj, list) and obj else obj
+    return (isinstance(first, dict) and isinstance(first.get("name"), str)
+            and isinstance(first.get("parameters", first.get("arguments")), dict))
 
 
 class Prompted(Dialect):

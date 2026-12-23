@@ -57,7 +57,8 @@
 
   // ---------------------------------------------------------------- inline
   // A URL may contain balanced parentheses, as in Wikipedia links.
-  const URL_RX = "https?:\\/\\/(?:[^\\s<>()]|\\([^\\s<>()]*\\))+";
+  // \u0000 marks kept HTML (see inline): a URL must never reach into it.
+  const URL_RX = "https?:\\/\\/(?:[^\\s<>()\\u0000]|\\([^\\s<>()\\u0000]*\\))+";
   const link = (u, text) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 
   function emphasis(s) {
@@ -76,11 +77,12 @@
   function inline(src) {
     const kept = [];
     const keep = (html) => { kept.push(html); return `\u0000${kept.length - 1}\u0000`; };
-    let s = src.replace(/`([^`\n]+)`/g, (_, c) => keep(`<code>${esc(c)}</code>`));
+    let s = src.replace(/\u0000/g, "\uFFFD");
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => keep(`<code>${esc(c)}</code>`));
     s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~<>])/g, (_, c) => keep(esc(c)));
     s = s.replace(/<br\s*\/?>/gi, () => keep("<br>"));
     if (IMG) {
-      s = s.replace(/!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)/g, (_, alt, url) => {
+      s = s.replace(/!\[([^\]\n\u0000]*)\]\(\s*<?([^)\s>\u0000]+)>?(?:\s+"[^"\n]*")?\s*\)/g, (_, alt, url) => {
         const src2 = IMG(url);
         return keep(src2 ? `<img src="${esc(src2)}" alt="${esc(alt)}" loading="lazy">`
           : `<span class="md-noimg" title="${esc(url)}">${esc(alt || url)}</span>`);
@@ -96,8 +98,11 @@
       return p + keep(link(url, esc(url))) + cut;
     });
     s = emphasis(esc(s));
-    while (s.includes("\u0000")) s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[+i]);
-    return s;
+    // kept HTML can hold earlier placeholders (code in a link's text): a few rounds at most
+    for (let round = 0; round <= kept.length && s.includes("\u0000"); round++) {
+      s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[+i] ?? "");
+    }
+    return s.replace(/\u0000/g, "");
   }
 
   // ---------------------------------------------------------------- blocks

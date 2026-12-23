@@ -103,8 +103,22 @@ def _textutil(path: Path):
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
+MAX_XML = 64 << 20      # bytes of one XML part, unpacked: a small zip can unpack to gigabytes
+
+
 def _xml(z: zipfile.ZipFile, name: str):
+    if z.getinfo(name).file_size > MAX_XML:
+        raise ValueError(f"{name} is too large to read")
     return ElementTree.fromstring(z.read(name))
+
+
+def _rows(z: zipfile.ZipFile, name: str):
+    """The <row> elements of a sheet, one at a time: a sheet is never held in memory whole."""
+    with z.open(name) as f:
+        for _, el in ElementTree.iterparse(f, events=("end",)):
+            if _local(el.tag) == "row":
+                yield el
+                el.clear()
 
 
 def _local(tag: str) -> str:
@@ -168,9 +182,7 @@ def _xlsx(path: Path) -> str:
                 continue
             out.append(f"## Sheet: {title}")
             rows = 0
-            for row in _xml(z, target).iter():
-                if _local(row.tag) != "row":
-                    continue
+            for row in _rows(z, target):
                 cells = {}
                 for c in row:
                     if _local(c.tag) != "c":

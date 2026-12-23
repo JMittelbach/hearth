@@ -2,7 +2,8 @@
 
 Uses what this computer has: latexmk (TeX Live, MacTeX), Tectonic, or pdflatex, xelatex
 and lualatex on their own. Runs in the document's folder with the TeX defaults (no full
-shell escape), and stops after a few minutes.
+shell escape; latexmk ignores a project's latexmkrc, which is Perl), and stops after a
+few minutes.
 
 A file may name its engine and its main file the way TeXShop, TeXstudio and VS Code read
 them:  % !TEX program = xelatex   and   % !TEX root = ../main.tex
@@ -82,6 +83,8 @@ def _main_file(base: Path, path: Path, text: str) -> Path:
             raise ValueError("% !TEX root points outside the project")
         if not target.is_file():
             raise ValueError(f"% !TEX root: {root} does not exist")
+        if target.suffix.lower() not in (".tex", ".ltx"):
+            raise ValueError("% !TEX root must name a .tex file")
         return target
     if "\\documentclass" in text:
         return path
@@ -114,10 +117,19 @@ def _program(text: str) -> str:
 
 def command(found: dict, program: str, name: str) -> tuple:
     """(engine, argv) for compiling `name` in its folder."""
+    if name.startswith("-"):
+        name = "./" + name          # a file name, not an option
     if "latexmk" in found:
         flag = {"pdflatex": "-pdf", "xelatex": "-pdfxe", "lualatex": "-pdflua"}[program]
-        return "latexmk", [found["latexmk"], flag, "-interaction=nonstopmode", "-file-line-error",
-                           "-halt-on-error", name]
+        # latexmkrc files are Perl: one in a cloned project would run as code. Only the
+        # user's own ~/.latexmkrc is read.
+        rc = []
+        for own in ("~/.latexmkrc", "~/.config/latexmk/latexmkrc"):
+            if os.path.isfile(os.path.expanduser(own)):
+                rc = ["-r", os.path.expanduser(own)]
+                break
+        return "latexmk", [found["latexmk"], "-norc", *rc, flag, "-interaction=nonstopmode",
+                           "-file-line-error", "-halt-on-error", name]
     if program in found:
         return program, [found[program], "-interaction=nonstopmode", "-file-line-error",
                          "-halt-on-error", "-no-shell-escape", name]

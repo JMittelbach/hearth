@@ -285,9 +285,18 @@ def close(tid: str):
         changed.notify_all()
 
 
-def close_all():
-    for t in list(_terms.values()):
+def close_all(wait: float = 2.0):
+    """Hang up every terminal (the service stops). Its exit would cancel the timers in
+    Terminal.close, so shells still running after `wait` seconds are killed here."""
+    terms = list(_terms.values())
+    for t in terms:
         t.close()
+    end = time.time() + wait
+    for t in terms:
+        while t.alive and t.proc.poll() is None and time.time() < end:
+            time.sleep(0.05)
+        if t.alive and t.proc.poll() is None:
+            t._signal(signal.SIGKILL)
     with changed:
         _terms.clear()
         changed.notify_all()

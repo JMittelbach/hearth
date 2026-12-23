@@ -147,7 +147,8 @@
     if (!keepHidden) hidden = false;
     if (!t.el.parentNode) parts.body.append(t.el);
     for (const x of tabs) x.el.classList.toggle("active", x === t);
-    if (!t.loaded && !t.loading) (t.kind === "diff" ? loadDiff(t) : load(t));
+    // a tab that could not load (the server was away) tries again when you come back to it
+    if ((!t.loaded || (t.error && t.kind !== "diff")) && !t.loading) (t.kind === "diff" ? loadDiff(t) : load(t));
     else if (t.stale) { t.stale = false; if (t.kind === "diff") loadDiff(t); }
     renderTabs();
     renderBar();
@@ -359,7 +360,12 @@
   // ---------------------------------------------------------------- the text editor
   // A textarea over a colored copy of the text: the textarea does the editing (caret,
   // selection, undo, IME), the copy below shows colors and line numbers.
+  // The textarea turns \r\n into \n; so does the editor, and the file keeps its line
+  // ends on save (t.eol). Otherwise a Windows file would look changed as soon as it opens.
+  const lf = (text) => text.replace(/\r\n?/g, "\n");
+
   function showText(t, f) {
+    f = { ...f, content: lf(f.content) };
     t.doc = docOf(t.rel);
     t.lang = H.langOf(t.rel);
     t.saved = f.content;
@@ -773,13 +779,18 @@
     try { return await run; } finally { if (t.saving === run) t.saving = null; }
   }
 
-  async function reload(t) {
+  // auto: the file changed on disk and the tab has no edits. If you type or save while
+  // it is fetched, the reload is dropped (your text wins; the next check looks again).
+  async function reload(t, auto = false) {
     if (t.kind === "diff") { loadDiff(t); return; }
     if (!t.ta) { await load(t); return; }
+    const before = t.ta.value, version = t.version;
     let f;
     try { f = await api("GET", "/api/file" + H.q({ root: t.root, path: t.rel })); }
     catch (e) { toast(e.message, "error"); return; }
+    if (t.disposed || (auto && (t.ta.value !== before || t.version !== version || t.saving))) return;
     if (f.binary || f.content == null) { await load(t); return; }
+    f = { ...f, content: lf(f.content) };
     const top = t.code.scrollTop, left = t.code.scrollLeft;
     const s = t.ta.selectionStart, e = t.ta.selectionEnd;
     t.ta.value = f.content;
@@ -829,14 +840,15 @@
         if (t.disposed || !t.loaded || t.error) continue;
         if (t.kind === "diff") { if (t === active && !hidden) loadDiff(t); else t.stale = true; continue; }
         let m;
+        const version = t.version;
         try { m = await api("GET", "/api/file" + H.q({ root: t.root, path: t.rel, meta: 1 })); } catch { continue; }
-        if (t.disposed) continue;
+        if (t.disposed || t.version !== version || t.saving) continue;     // saved meanwhile: not a change
         if (!m.exists) {
           if (!t.gone) { t.gone = true; if (t.type === "text") t.disk = { kind: "deleted" }; }
         } else if (m.version !== t.version && !t.saving) {
           t.gone = false;
           if (t.type !== "text") { t.version = m.version; refreshViewer(t); }
-          else if (!isDirty(t)) await reload(t);
+          else if (!isDirty(t)) await reload(t, true);
           else if (!t.disk || t.disk.version !== m.version) t.disk = { kind: "changed", version: m.version };
         } else if (t.disk && t.disk.kind === "deleted" && m.exists) t.disk = null;
         if (t.pdf && !t.compiling) {

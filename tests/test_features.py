@@ -890,6 +890,18 @@ class LoopGuardTest(HubCase):
         tools = [it for it in s.items if it["type"] == "tool"]
         self.assertEqual([t["status"] for t in tools], ["done", "done", "done"])
 
+    def test_a_call_after_an_edit_is_not_a_repeat(self):
+        # tests run again after each try at a fix, even when the try changed nothing yet
+        check = call("read_file", path="app.py")
+        fix = [call("write_file", path="util.py", content=f"x = {n}\n") for n in range(3)]
+        hub = self.hub([check, fix[0], check, fix[1], check, fix[2], check, "Fixed."])
+        s = hub.create(str(self.ws))
+        s.settings["approval"] = "all"
+        hub.send(s.id, "fix app.py")
+        self.wait_idle(hub, s.id)
+        tools = [it for it in s.items if it["type"] == "tool"]
+        self.assertEqual([t["status"] for t in tools], ["done"] * 7)
+
     def test_a_model_that_keeps_repeating_a_call_is_stopped(self):
         same = call("list_dir", path=".")
         hub = self.hub([same] * 10)

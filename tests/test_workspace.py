@@ -84,6 +84,20 @@ class FileEditTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             explorer.write_file(self.root, "out/escape.txt", "x")
 
+    def test_git_folders_in_any_spelling_or_through_a_link(self):
+        # git would run a command written into .git/config (core.fsmonitor), on the next status
+        (Path(self.root) / ".git").mkdir(exist_ok=True)
+        (Path(self.root) / "gitlink").symlink_to(Path(self.root) / ".git")
+        (Path(self.root) / "sub").mkdir()
+        (Path(self.root) / "sub" / ".Git").mkdir()        # a nested repository's folder
+        for bad in (".GIT/config", ".Git/hooks/pre-commit", "gitlink/config", "sub/.Git/config"):
+            with self.assertRaises(ValueError, msg=bad):
+                explorer.write_file(self.root, bad, "x")
+            with self.assertRaises(ValueError, msg=bad):
+                explorer.create(self.root, bad, False)
+        self.assertFalse((Path(self.root) / ".git" / "config").exists())
+        explorer.write_file(self.root, "gitignore-notes.md", "fine\n")   # names that only look alike
+
     def test_not_utf8_or_cut_text_is_read_only(self):
         (Path(self.root) / "latin1.txt").write_bytes("caf\xe9\n".encode("latin-1"))
         self.assertFalse(explorer.read_file(self.root, "latin1.txt")["editable"])
@@ -132,7 +146,11 @@ class LatexTest(unittest.TestCase):
         self.assertEqual(latex._program("% !TEX program = lualatex\n"), "lualatex")
         self.assertEqual(latex._program("\\documentclass{article}"), "pdflatex")
         found = {"latexmk": "/x/latexmk", "tectonic": "/x/tectonic", "pdflatex": "/x/pdflatex"}
-        self.assertEqual(latex.command(found, "xelatex", "a.tex")[1][:2], ["/x/latexmk", "-pdfxe"])
+        engine, argv = latex.command(found, "xelatex", "a.tex")
+        self.assertEqual((engine, argv[:2], argv[-1]), ("latexmk", ["/x/latexmk", "-norc"], "a.tex"))
+        self.assertIn("-pdfxe", argv)                     # a project's latexmkrc (Perl) is never read
+        self.assertEqual(latex.command({"pdflatex": "/x/p"}, "pdflatex", "-shell-escape.tex")[1][-1],
+                         "./-shell-escape.tex")           # a file name, not an option
         self.assertEqual(latex.command({"tectonic": "/x/t"}, "pdflatex", "a.tex"), ("tectonic", ["/x/t", "--untrusted", "--keep-logs", "a.tex"]))
         engine, argv = latex.command({"pdflatex": "/x/p"}, "pdflatex", "a.tex")
         self.assertIn("-no-shell-escape", argv)
@@ -431,6 +449,16 @@ class WorkspaceRouteTest(unittest.TestCase):
     def test_no_terminal_for_vscode_webviews(self):
         r, _ = self.req("POST", "/api/terminals", {"cols": 80, "rows": 24},
                         headers={"Origin": "vscode-webview://abc", "X-Kopernikus-Token": self.srv.token})
+        self.assertEqual(r.status, 403)
+        web = {"Origin": "vscode-webview://abc", "X-Kopernikus-Token": self.srv.token}
+        (self.proj / "run.sh").write_text("echo hi\n")
+        r, _ = self.req("POST", "/api/file/save", {"root": str(self.proj), "path": "run.sh", "content": "x"},
+                        headers=web)
+        self.assertEqual(r.status, 403)
+        self.assertEqual((self.proj / "run.sh").read_text(), "echo hi\n")
+        r, _ = self.req("POST", "/api/latex", {"root": str(self.proj), "path": "p.tex"}, headers=web)
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("PATCH", "/api/config", {"terminal_shell": "/bin/sh"}, headers=web)
         self.assertEqual(r.status, 403)
 
     def test_latex_routes(self):

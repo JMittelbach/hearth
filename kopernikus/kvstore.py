@@ -85,7 +85,19 @@ class KVStore:
     @staticmethod
     def model_key(model_id: str, model_path) -> str:
         import mlx_lm
-        text = f"{FORMAT}\n{model_id}\n{model_path}\n{getattr(mlx_lm, '__version__', '')}"
+        # the weights' sizes and times too: a model converted again into the same folder
+        # must not get the old model's caches
+        stamp = []
+        folder = Path(model_path) if model_path else None
+        if folder is not None:
+            for f in sorted(folder.glob("*.safetensors*")) + [folder / "config.json"]:
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                stamp.append(f"{f.name}:{st.st_size}:{st.st_mtime_ns}")
+        text = (f"{FORMAT}\n{model_id}\n{model_path}\n{getattr(mlx_lm, '__version__', '')}\n"
+                + "\n".join(stamp))
         return hashlib.sha1(text.encode()).hexdigest()[:16]
 
     def path(self, key: str, name: str) -> Path:

@@ -26,7 +26,7 @@ from . import compaction, config, files, gitops, platform_util, policy, store
 from .agents import AgentStore, is_due
 from .engine import BACKGROUND, Cancelled, ContextFull, NeedsCompaction
 from . import dialects
-from .tools import EDITS, TOOLS, ToolResult, Workspace, preview_edit, run_tool
+from .tools import EDITS, READ_ONLY, TOOLS, ToolResult, Workspace, preview_edit, run_tool
 
 log = logging.getLogger("kopernikus.agent")
 NEW_TITLE = "New chat"
@@ -291,6 +291,15 @@ class Channel:
         self.cond.notify_all()
 
 
+def _changes(key: str) -> bool:
+    """Can this recorded call (json [name, args]) have changed what other calls see?"""
+    try:
+        name = json.loads(key)[0]
+    except (ValueError, IndexError, TypeError):
+        return True
+    return name not in READ_ONLY
+
+
 class Run:
     def __init__(self, max_steps=None):
         self.stop = False
@@ -305,10 +314,18 @@ class Run:
         self._decisions = {}
 
     def repeated(self, call: str) -> bool:
-        """True when `call` gave the same result the last two times it ran (among the
-        last few calls), so running it once more would only repeat that."""
-        seen = [r for c, r in self.calls if c == call]
-        return len(seen) >= 2 and seen[-1] == seen[-2]
+        """True when `call` gave the same result the last two times it ran and nothing that
+        could change it ran since (an edit, a command): running it again would only repeat
+        that. Tests run again after a fix are never skipped."""
+        seen = []
+        for c, r in reversed(self.calls):
+            if c == call:
+                seen.append(r)
+                if len(seen) == 2:
+                    break
+            elif _changes(c):
+                break
+        return len(seen) == 2 and seen[0] == seen[1]
 
     def request_stop(self):
         with self._cond:
@@ -967,7 +984,11 @@ class Hub:
         """One model call plus the tool calls it asks for. Returns True to continue."""
         first, later = EFFORT_PLAN[config.effort_of(s.settings)]
         thinking, budget = first if run.fresh else later
-        thinking = thinking and getattr(self.engine, "can_think", True)
+        # the chosen model's ability, also before it is loaded (not the last loaded model's)
+        abilities = getattr(self.engine, "abilities", None)
+        can = (abilities(self.engine.cfg["model"])["thinking"] if callable(abilities)
+               else getattr(self.engine, "can_think", True))
+        thinking = thinking and can
         run.fresh = False
         prio = 1 if s.kind == "agent" else 0
         limit = self.cfg["max_context"]

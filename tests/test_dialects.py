@@ -100,6 +100,18 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(call["arguments"], {"path": "007", "content": "\nx = 1\n", "line": 3})
 
 
+class LlamaJsonTest(unittest.TestCase):
+    def test_json_the_user_asked_for_is_text(self):
+        from kopernikus import dialects
+        L = dialects.LLAMA
+        pkg = '{"name": "my-pkg", "version": "1.0"}'
+        self.assertEqual(L.split(pkg), {"thinking": "", "text": pkg, "tool": ""})
+        self.assertEqual(L.split('{"a": 1} and more')["tool"], "")
+        call = '{"name": "read_file", "parameters": {"path": "a.py"}}'
+        self.assertEqual(L.parse(L.split(call)["tool"]), [{"name": "read_file", "arguments": {"path": "a.py"}}])
+        self.assertTrue(L.split("<|python_tag|>" + call)["tool"])
+
+
 class DetectTest(unittest.TestCase):
     def test_templates_are_recognised(self):
         cases = {

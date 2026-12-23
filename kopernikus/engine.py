@@ -158,6 +158,7 @@ class Engine:
         self.efforts = None           # reasoning levels the chat template itself knows
         self.downloads = None         # models.Downloads, set by the server
         self._local = {}              # model id -> (checked at, downloaded?)
+        self._expect = {}             # model id -> (checked at, what it can do before it loads)
         self.state = "idle"          # idle | downloading | loading | ready | error
         self.error = None
         self.busy = False
@@ -200,10 +201,36 @@ class Engine:
         out = {"state": self.state, "model": model, "label": models.label(model),
                "error": self.error, "busy": self.busy, "memory_gb": mem,
                "cached_sessions": len(self._caches), "shared_prefix": bool(self._base),
-               "thinking": self.can_think, "vision": self.has_vision,
+               **self.abilities(model),
                "local": self.state == "ready" or self.is_local(model)}
         if self.state == "downloading" and self.downloads is not None:
             out["download"] = self.downloads.get(model)
+        return out
+
+    def abilities(self, model_id: str) -> dict:
+        """Can the model think, can it look at images? The loaded model knows; for one that is
+        not loaded (just after a start, after a switch or an idle unload) its downloaded files
+        say it, else the catalog. The flags of the last loaded model would be wrong here."""
+        if self.model is not None and self.model_id == model_id:
+            return {"thinking": self.can_think, "vision": self.has_vision}
+        hit = self._expect.get(model_id)
+        if hit and time.time() - hit[0] < 10:
+            return hit[1]
+        from . import models
+        out, path = None, models.local_path(model_id)
+        if path is not None:
+            try:
+                cfg = json.loads((Path(path) / "config.json").read_text())
+            except (OSError, ValueError):
+                cfg = None
+            if isinstance(cfg, dict):
+                tmpl = _snapshot_template(path)
+                caps = model_capabilities(cfg, tmpl, dialects.detect(tmpl))
+                out = {"thinking": caps["thinking"], "vision": caps["vision"] and _vision_runtime()}
+        if out is None:
+            m = models.entry(model_id) or {}
+            out = {"thinking": bool(m.get("thinking", True)), "vision": bool(m.get("vision")) and _vision_runtime()}
+        self._expect[model_id] = (time.time(), out)
         return out
 
     def is_local(self, model_id: str) -> bool:
@@ -780,8 +807,14 @@ class Engine:
         t_gen = None
         looped, unchecked = 0, 0
         prompt = tokens[-1:]
+        opener = self.dialect.think_open
         while True:
-            in_thought = thinking and not forced and self._think_end not in ids
+            # Only a thought that is open counts against the budget: one the prompt opened
+            # (Qwen), or one the model opens itself (Gemma, GLM, Mistral, ...). A model that
+            # answers or calls a tool right away is never cut.
+            in_thought = (thinking and not forced and self._think_end not in ids
+                          and (self._opens or bool(opener and opener in "".join(parts))))
+            watch = thinking and not forced and not in_thought and bool(opener) and self._think_end not in ids
             n_thought = len(ids)
             restart = False
             for resp in stream_generate(self.model, self.tok, prompt,
@@ -806,10 +839,13 @@ class Engine:
                         looped = loop_period(text)
                         if looped:
                             break
+                if watch and opener in "".join(parts[-8:]):
+                    watch, in_thought, n_thought = False, True, len(ids)
                 if in_thought:
                     if resp.token == self._think_end:
                         in_thought = False
-                    elif budget and len(ids) - n_thought >= budget and resp.finish_reason is None:
+                    elif (budget and len(ids) - n_thought >= budget and resp.finish_reason is None
+                          and not self.dialect.in_tool_call("".join(parts))):
                         restart = True
                         break
             if not restart or looped:
@@ -963,6 +999,18 @@ def _vision_runtime() -> bool:
     """mlx-vlm is installed (install.sh adds it without its optional dependencies)."""
     import importlib.util
     return importlib.util.find_spec("mlx_vlm") is not None
+
+
+def _snapshot_template(path) -> str:
+    """The chat template of a downloaded model, without loading its tokenizer."""
+    try:
+        jinja = Path(path) / "chat_template.jinja"
+        if jinja.exists():
+            return jinja.read_text()
+        tmpl = json.loads((Path(path) / "tokenizer_config.json").read_text()).get("chat_template") or ""
+        return tmpl if isinstance(tmpl, str) else json.dumps(tmpl)
+    except (OSError, ValueError, AttributeError):
+        return ""
 
 
 def _snapshot_has_vision(path) -> bool:

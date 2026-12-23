@@ -233,6 +233,10 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 left -= len(chunk)
+        if left > 0:
+            # the file got shorter while it was sent (a PDF being rewritten): end the
+            # connection, or the browser waits for the missing bytes forever
+            self.close_connection = True
 
     def _json(self, data, code=200):
         self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -256,9 +260,11 @@ class Handler(BaseHTTPRequestHandler):
         self.query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         if method == "GET" and not url.path.startswith("/api/"):
             return self._static(url.path)
-        if url.path.startswith("/api/terminals") and \
-                (self.headers.get("Origin") or "").startswith("vscode-webview://"):
-            return self._json({"error": "The terminal is part of the web app only"}, 403)
+        # The workspace (terminals, the editor's saves, LaTeX) belongs to the web app. The
+        # VS Code view never uses it, so a page shown there cannot run programs through it.
+        if self._webview() and (url.path.startswith("/api/terminals")
+                                or (method == "POST" and url.path in ("/api/file/save", "/api/latex"))):
+            return self._json({"error": "The terminal and the editor are part of the web app only"}, 403)
         for m, rx, name in ROUTES:
             match = rx.match(url.path)
             if match and m == method:
@@ -338,8 +344,13 @@ class Handler(BaseHTTPRequestHandler):
     def h_get_config(self):
         self._json(config.public(self.server.cfg))
 
+    def _webview(self) -> bool:
+        return (self.headers.get("Origin") or "").startswith("vscode-webview://")
+
     def h_set_config(self):
         body = self._body()
+        if "terminal_shell" in body and self._webview():
+            return self._json({"error": "The terminal shell is set in the web app"}, 403)
         cfg = self.server.cfg
         clean = {k: config.validate(k, v) for k, v in body.items()}
         cfg.update(clean)

@@ -207,6 +207,103 @@ class DownloadsTest(unittest.TestCase):
             self.assertIn("no model named org/x", models._friendly(e, "org/x"))
 
 
+class AbilitiesTest(unittest.TestCase):
+    """The status says what the chosen model can do even before it is loaded."""
+
+    def snapshot(self, cfg, template):
+        d = Path(tempfile.mkdtemp())
+        (d / "config.json").write_text(json.dumps(cfg))
+        (d / "tokenizer_config.json").write_text(json.dumps({"chat_template": template}))
+        return d
+
+    def test_before_loading_the_files_or_the_catalog_answer(self):
+        from unittest import mock
+        from kopernikus import engine as engine_mod
+        qwen = self.snapshot({"vision_config": {}}, "<|im_start|>{{ enable_thinking }}<think><tool_call>")
+        plain = self.snapshot({}, "[INST]{{ messages }}[/INST][TOOL_CALLS]")
+        paths = {"org/qwen-vl": qwen, "org/text": plain}
+        with mock.patch.object(models, "local_path", side_effect=paths.get), \
+                mock.patch.object(engine_mod, "_vision_runtime", return_value=True):
+            e = Engine(dict(config.DEFAULTS))
+            e.has_vision, e.can_think = False, True          # as just after a start
+            self.assertEqual(e.abilities("org/qwen-vl"), {"thinking": True, "vision": True})
+            self.assertEqual(e.abilities("org/text"), {"thinking": False, "vision": False})
+            self.assertTrue(e.abilities("mlx-community/Qwen3.5-9B-4bit")["vision"])     # not here: the catalog
+            self.assertFalse(e.abilities("org/nothing-known")["vision"])
+            e.has_vision = True                               # the last loaded model, now unloaded
+            e.cfg["model"] = "org/text"
+            self.assertFalse(e.status()["vision"])
+            e.model, e.model_id, e.has_vision, e.can_think = object(), "org/text", True, True
+            self.assertEqual(e.abilities("org/text"), {"thinking": True, "vision": True})   # loaded: it knows
+        with mock.patch.object(models, "local_path", side_effect=paths.get), \
+                mock.patch.object(engine_mod, "_vision_runtime", return_value=False):
+            self.assertFalse(Engine(dict(config.DEFAULTS)).abilities("org/qwen-vl")["vision"])   # no mlx-vlm
+
+
+class ThinkBudgetTest(unittest.TestCase):
+    """The thinking budget cuts only a thought, never an answer or a tool call."""
+
+    def run_engine(self, dialect, opens, script, budget=5):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        from kopernikus import dialects
+        vocab = {dialect.think_close: 900}
+
+        class Tok:
+            def decode(self, ids):
+                return "".join(texts.get(i, "") for i in ids)
+
+            def encode(self, text, add_special_tokens=False):
+                ids = [800 + k for k in range(len(text.split()))]
+                for i, w in zip(ids, text.split()):
+                    texts[i] = w
+                return ids
+
+        texts = {}
+        runs = []
+
+        def fake_stream(model, tok, prompt, max_tokens, sampler, prompt_cache):
+            words = script[len(runs)]
+            runs.append(prompt)
+            for k, w in enumerate(words):
+                tid = vocab.get(w, 1000 + len(texts))
+                texts[tid] = w
+                yield NS(token=tid, text=w, finish_reason="stop" if k == len(words) - 1 else None)
+
+        e = Engine(dict(config.DEFAULTS))
+        e.dialect, e._opens, e._think_end = dialect, opens, 900
+        e.tok, e.model = Tok(), object()
+        e._ensure_model = lambda **k: None
+        e._ready_can_think = lambda: True
+        e._render = lambda *a, **k: [1, 2, 3]
+        e._take_cache = lambda *a, **k: ([], 0)
+        e._prefill = lambda *a, **k: None
+        e._sampler = lambda *a: None
+        with mock.patch("mlx_lm.stream_generate", fake_stream):
+            res = e._generate("s", [], None, {"thinking": True, "think_budget": budget, "no_cache": True},
+                              lambda t: None, lambda: False)
+        return res, len(runs)
+
+    def test_a_tool_call_or_answer_without_a_thought_is_never_cut(self):
+        from kopernikus import dialects
+        g = dialects.GEMMA
+        call = [g.tool_open, "call:write_file{"] + ["word"] * 20 + ["}", g.tool_close]
+        res, runs = self.run_engine(g, False, [call])
+        self.assertEqual(runs, 1)
+        self.assertNotIn("thought about this enough", res["text"])
+        res, runs = self.run_engine(g, False, [["plain"] * 20])
+        self.assertEqual(runs, 1)
+
+    def test_a_long_thought_is_closed(self):
+        from kopernikus import dialects
+        g = dialects.GEMMA
+        res, runs = self.run_engine(g, False, [[g.think_open] + ["hmm"] * 20, ["done"]])
+        self.assertEqual(runs, 2)                           # the model opened it itself
+        q = dialects.QWEN
+        res, runs = self.run_engine(q, True, [["hmm"] * 20, ["done"]])
+        self.assertEqual(runs, 2)                           # the prompt opened it (Qwen)
+
+
 class EffortTest(unittest.TestCase):
     def test_template_levels_are_found(self):
         caps = model_capabilities({}, QWEN4_TEMPLATE)

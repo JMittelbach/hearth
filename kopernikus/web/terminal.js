@@ -11,6 +11,7 @@
   // ================================================================ the emulator
   const GROUND = 0, ESC = 1, ESC_INT = 2, CSI = 3, OSC = 4, OSC_ESC = 5, STR = 6, STR_ESC = 7;
   const SCROLLBACK = 5000;
+  const MAX_STYLES = 4096;         // color combinations before unused ones are dropped
   const DEC = { "`": "◆", a: "▒", b: "␉", c: "␌", d: "␍", e: "␊", f: "°", g: "±", h: "␤", i: "␋", j: "┘", k: "┐",
     l: "┌", m: "└", n: "┼", o: "⎺", p: "⎻", q: "─", r: "⎼", s: "⎽", t: "├", u: "┤", v: "┴", w: "┬", x: "│", y: "≤",
     z: "≥", "{": "π", "|": "≠", "}": "£", "~": "·" };
@@ -200,6 +201,7 @@
     tab(n) {
       const b = this.buf;
       b.pending = false;
+      n = Math.min(n, this.cols);       // \e[99999999I must not hang the page
       while (n-- > 0) {
         let x = b.x + 1;
         while (x < this.cols - 1 && !this.tabs.has(x)) x++;
@@ -209,6 +211,7 @@
 
     backTab(n) {
       const b = this.buf;
+      n = Math.min(n, this.cols);
       while (n-- > 0 && b.x > 0) {
         let x = b.x - 1;
         while (x > 0 && !this.tabs.has(x)) x--;
@@ -220,11 +223,49 @@
     eraseSt() {
       const bg = this.pen.bg;
       if (bg == null) return 0;
-      const p = { bg };
+      return this.intern({ bg });
+    }
+
+    // Every color combination gets a number; cells keep the number. Truecolor output
+    // (lolcat, image previews) makes thousands, so when there are many, the ones no cell
+    // uses any more are dropped and the rest renumbered.
+    intern(p) {
       const key = styleKey(p);
       let id = this.styleIds.get(key);
-      if (id === undefined) { id = this.styles.length; this.styles.push(p); this.styleIds.set(key, id); }
+      if (id === undefined) {
+        if (this.styles.length >= (this.styleLimit || MAX_STYLES)) this.compactStyles();
+        id = this.styles.length;
+        this.styles.push(Object.assign({}, p));
+        this.styleIds.set(key, id);
+      }
       return id;
+    }
+
+    compactStyles() {
+      const lines = new Set(this.sbNew);
+      for (const b of [this.normal, this.alt]) {
+        for (const l of b.lines) lines.add(l);
+        if (b.sb) for (const l of b.sb) lines.add(l);
+      }
+      const old = this.styles, map = new Map(), styles = [], ids = new Map();
+      const re = (id) => {
+        let n = map.get(id);
+        if (n === undefined) {
+          n = styles.length;
+          styles.push(old[id] || {});
+          ids.set(styleKey(old[id] || {}), n);
+          map.set(id, n);
+        }
+        return n;
+      };
+      re(0);
+      for (const l of lines) for (let x = 0; x < l.s.length; x++) l.s[x] = re(l.s[x]);
+      this.st = re(this.st);
+      for (const b of [this.normal, this.alt]) if (b.saved) b.saved.st = re(b.saved.st);
+      this.styles = styles;
+      this.styleIds = ids;
+      this.styleLimit = Math.max(MAX_STYLES, styles.length * 2);
+      this.styleEpoch = (this.styleEpoch || 0) + 1;
     }
 
     markAll() { this.allDirty = true; }
@@ -507,10 +548,7 @@
         else if (c >= 90 && c <= 97) p.fg = c - 90 + 8;
         else if (c >= 100 && c <= 107) p.bg = c - 100 + 8;
       }
-      const key = styleKey(p);
-      let id = this.styleIds.get(key);
-      if (id === undefined) { id = this.styles.length; this.styles.push(Object.assign({}, p)); this.styleIds.set(key, id); }
-      this.st = id;
+      this.st = this.intern(p);
     }
 
     oscEnd() {
@@ -616,6 +654,7 @@
     }
 
     styleOpen(id) {
+      if (this.cacheEpoch !== this.vt.styleEpoch) { this.cache = []; this.cacheEpoch = this.vt.styleEpoch; }
       let o = this.cache[id];
       if (o !== undefined) return o;
       const st = this.vt.styles[id];
