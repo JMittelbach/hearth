@@ -165,6 +165,28 @@ def pixels(art=None, palette=None) -> list:
     return out
 
 
+def eclipse_rows(r: int = 7) -> list:
+    """The Sun nearly covered by the Moon, with its corona, as rows of palette letters."""
+    n = 2 * r + 5
+    c = n // 2
+    rows = []
+    for y in range(n):
+        row = ""
+        for x in range(n):
+            d_sun = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+            d_moon = ((x - c - 1) ** 2 + (y - c) ** 2) ** 0.5
+            if d_moon <= r - 0.2:
+                row += "o"
+            elif d_sun <= r + 0.4:
+                row += "F"
+            elif d_sun <= r + 2.2 and (x + y) % 2 == 0:
+                row += "y"
+            else:
+                row += "."
+        rows.append(row)
+    return rows
+
+
 # ---------------------------------------------------------------------- markdown
 
 _TRAIL = re.compile(r"[ ]+((?:\x1b\[[0-9;]*m)*)$")
@@ -365,6 +387,8 @@ class Renderer:
                  Text.assemble((model_label(model), ""), (" · ", p["dim"]), (mode_label(mode), "")),
                  place,
                  Text("/help for commands · esc to interrupt", style=p["dim"])]
+        if mascot.FUN_LINES.get(day or ""):
+            lines.append(Text(mascot.FUN_LINES[day], style=f"bold {p['accent']}"))
         if plain or self.look.color in (None, "standard", "windows"):
             star = Text("✦ ", style=p["gold"])
             out = [Text.assemble(star, lines[0])] + [Text.assemble("  ", ln) for ln in lines[1:]]
@@ -437,6 +461,43 @@ class Renderer:
         if not bits:
             return ""
         return self.render(Text("  " + " · ".join(bits), style=self.p["dim"])) + "\n"
+
+    def fun(self, kind: str) -> str | None:
+        """The hidden commands' pictures (/dragon, /ufo, /party, /meteors, /eclipse), or None
+        when the terminal cannot show pixels."""
+        p = self.p
+        if self.look.color in (None, "standard", "windows"):
+            return None
+        pal = {**(mascot.PALETTE if self.look.dark else mascot.PALETTE_LIGHT),
+               **(mascot.ART_PALETTE if self.look.dark else mascot.ART_PALETTE_LIGHT)}
+        if kind == "dragon":
+            rows = [r + "....." for r in mascot.DRAGON["mid"]]
+            for x, y, c in mascot.FIRE:
+                rows[y] = rows[y][:x] + c + rows[y][x + 1:]
+            art, words = rows, "Kopernikus's dragon says hello."
+        elif kind == "ufo":
+            art, words = mascot.UFO[0], "We come in peace. Carry on coding."
+        elif kind == "party":
+            art, words = mascot.wizard_frame("up", 3, dy=-1), "Party in the observatory!"
+        elif kind == "eclipse":
+            art, words = eclipse_rows(), "Totality! The Sun's corona is out."
+        elif kind == "meteors":
+            import random
+            rnd = random.Random(7)
+            sky = []
+            for _ in range(4):
+                line = Text("  ")
+                for _ in range(min(self.width - 4, 56) // 4):
+                    line.append(rnd.choice(["   ", "   ", " · ", " ✦ ", " ˚ ", " ✧ "]),
+                                style=rnd.choice([p["gold"], p["light"], p["dim"]]))
+                sky.append(line)
+            sky.append(Text("  Make a wish.", style=f"bold {p['accent']}"))
+            return "\n" + self.render(*sky) + "\n"
+        else:
+            return None
+        rows = [Text.assemble("  ", a) for a in pixels(art, pal)]
+        rows.append(Text("  " + words, style=f"bold {p['accent']}"))
+        return "\n" + self.render(*rows) + "\n"
 
     def note(self, text: str, level="info") -> str:
         p = self.p

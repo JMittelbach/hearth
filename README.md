@@ -212,8 +212,9 @@ While Kopernikus works, the astronomer waves his wand and the status line says w
 is doing in his own words: *Stargazing…* while the model thinks, *Inking the star
 chart…* while it writes, *Conjuring…* while a tool runs. Point at the words to see the
 plain status. Now and then he dances, and on a long task his dragon may fly by. On some
-days he dresses up, and a few more surprises are hidden in the app. The terminal has
-the words too. *Settings → Appearance → Playful Kopernikus* turns all of this off, and
+days he dresses up, and a few more surprises are hidden in the app and the terminal:
+try being polite, or keep an eye on the sky on the right nights. The terminal has the
+words too. *Settings → Appearance → Playful Kopernikus* turns all of this off, and
 when your computer is set to reduce motion, he keeps still.
 
 ## Models

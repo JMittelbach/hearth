@@ -164,17 +164,91 @@ DRAGON = {
 FIRE = [(22, 7, "f"), (23, 6, "f"), (23, 7, "F"), (24, 7, "f"), (22, 8, "F"), (23, 8, "w"), (24, 8, "F"),
         (25, 8, "f"), (26, 8, "f"), (23, 9, "F"), (24, 9, "f"), (25, 7, "f"), (25, 9, "f")]
 
-# Colors of the new pixels: sparkle white and pale gold, and the dragon.
+# Very rarely the dragon is golden: the same frames in these colors.
+GOLD_DRAGON = {"G": "#ffd166", "D": "#c98f12", "L": "#fff3c4", "W": "#a8740a", "V": "#ffe9a3"}
+
+# A visitor in the welcome sky now and then (click it). Lights blink between frames.
+UFO = [
+    [
+        "......oooo......",
+        ".....oQqqqo.....",
+        "....oQqqqqqo....",
+        "..oooooooooooo..",
+        ".ouuuuuuuuuuuuo.",
+        "ouupuuyuupuuyuuo",
+        ".oUUUUUUUUUUUUo.",
+        "..oooooooooooo..",
+    ],
+    [
+        "......oooo......",
+        ".....oQqqqo.....",
+        "....oQqqqqqo....",
+        "..oooooooooooo..",
+        ".ouuuuuuuuuuuuo.",
+        "ouuyuupuuyuupuuo",
+        ".oUUUUUUUUUUUUo.",
+        "..oooooooooooo..",
+    ],
+]
+
+# Bats for Halloween: wings up and down.
+BAT = [
+    [
+        "o.........o",
+        "oXo.....oXo",
+        "oXXo.o.oXXo",
+        ".oXXoXoXXo.",
+        "..oXXyXXo..",
+        "...ooooo...",
+    ],
+    [
+        "...........",
+        "....o.o....",
+        "...oXoXo...",
+        ".ooXXyXXoo.",
+        "oXXXoooXXXo",
+        "oo.......oo",
+    ],
+]
+
+# A heart that floats up when you thank Kopernikus.
+HEART = [
+    ".oo.oo.",
+    "ojJojjo",
+    "ojjjjjo",
+    ".ojjjo.",
+    "..ojo..",
+    "...o...",
+]
+
+# Colors of the new pixels: sparkles, the dragon, the visitor, bats and hearts.
 ART_PALETTE = {"w": "#ffffff", "y": "#fff1a8", "G": "#3ddc97", "D": "#1f9e6e", "L": "#d4f8e4", "W": "#178a5c",
-               "V": "#5ff0b0", "n": "#fff4d6", "f": "#ff8a3d", "F": "#ffd166"}
+               "V": "#5ff0b0", "n": "#fff4d6", "f": "#ff8a3d", "F": "#ffd166",
+               "u": "#a9b1d6", "U": "#6c74a3", "q": "#5cc8ff", "Q": "#d4f2ff", "p": "#ff6fb1",
+               "X": "#6b5a8e", "j": "#ff5c8a", "J": "#ffc2d4"}
 # On white, white sparkles would vanish: gold instead.
-ART_PALETTE_LIGHT = {**ART_PALETTE, "w": "#f5b400", "y": "#ffc93c", "L": "#a8ebc6", "n": "#e9d9a8"}
+ART_PALETTE_LIGHT = {**ART_PALETTE, "w": "#f5b400", "y": "#ffc93c", "L": "#a8ebc6", "n": "#e9d9a8",
+                     "Q": "#9fdcff", "X": "#4a3b6b", "J": "#ff9fbb"}
 
 # Hats for special days: colors for the hat (h, H), its star (s), the tip and the brim.
 HATS = {
     "xmas": {"h": "#d63b3b", "H": "#ff7a7a", "s": "#d63b3b", "tip": "#ffffff", "brim": "#f4f1ff"},
     "birthday": {"h": "#ff6fb1", "H": "#ffc2df", "s": "#ffd166", "tip": "#ffd166", "brim": None},
+    "halloween": {"h": "#ff8c1a", "H": "#ffb35c", "s": "#3a2410", "tip": "#3ddc97", "brim": "#2b1a3a"},
 }
+
+# A line on the welcome screen (and under the terminal's banner) on special days.
+FUN_LINES = {
+    "birthday": "Happy birthday, Nicolaus Copernicus! Born on 19 February 1473.",
+    "newyear": "Happy New Year! The Earth has gone around the Sun once more.",
+    "piday": "Happy π Day! 3.14159 26535 89793 23846…",
+    "halloween": "Happy Halloween! Even the dragon dressed up.",
+    "perseids": "The Perseids are falling tonight. Make a wish.",
+    "eclipse": "A solar eclipse today! Copernicus would have loved this.",
+}
+
+# Total solar eclipses (in UTC dates): the welcome sky shows one on these days.
+ECLIPSES = ("2026-08-12", "2027-08-02", "2028-07-22", "2030-11-25", "2031-11-14", "2033-03-30")
 
 # What Kopernikus says he is doing while he thinks, writes or works (instead of a plain
 # "Thinking…"); exact steps such as "Reading app.py" are always shown as they are.
@@ -245,20 +319,31 @@ def art() -> dict:
             "wand": {k: [list(p) for p in v] for k, v in WAND.items()}, "tip": {k: list(v) for k, v in TIP.items()},
             "sparkles": [[list(p) for p in s] for s in SPARKLES], "dragon": DRAGON, "fire": [list(p) for p in FIRE],
             "palette": ART_PALETTE, "paletteLight": ART_PALETTE_LIGHT, "hats": HATS, "verbs": VERBS,
-            "verbSeconds": VERB_SECONDS}
+            "verbSeconds": VERB_SECONDS, "goldDragon": GOLD_DRAGON, "ufo": UFO, "bat": BAT, "heart": HEART,
+            "funLines": FUN_LINES, "eclipses": list(ECLIPSES)}
 
 
 def fun_day(today=None):
     """Today's occasion, as in the web app: "xmas" (20 to 26 December), "newyear"
-    (31 December and 1 January), "birthday" (Copernicus, born 19 February 1473) or None."""
+    (31 December and 1 January), "birthday" (Copernicus, born 19 February 1473),
+    "eclipse" (a total solar eclipse), "piday" (14 March), "halloween" (31 October),
+    "perseids" (11 to 13 August) or None."""
     import datetime
     d = today or datetime.date.today()
+    if d.isoformat() in ECLIPSES:
+        return "eclipse"
     if d.month == 12 and 20 <= d.day <= 26:
         return "xmas"
     if (d.month, d.day) in ((12, 31), (1, 1)):
         return "newyear"
     if (d.month, d.day) == (2, 19):
         return "birthday"
+    if (d.month, d.day) == (3, 14):
+        return "piday"
+    if (d.month, d.day) == (10, 31):
+        return "halloween"
+    if d.month == 8 and 11 <= d.day <= 13:
+        return "perseids"
     return None
 
 

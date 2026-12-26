@@ -422,6 +422,27 @@ class WizardTest(unittest.TestCase):
         self.assertTrue(all(x >= 22 and c in self.PAL for x, _, c in mascot.FIRE))
         self.assertEqual(set(mascot.ART_PALETTE), set(mascot.ART_PALETTE_LIGHT))
 
+    def test_the_other_sprites(self):
+        for name, frames in (("ufo", mascot.UFO), ("bat", mascot.BAT), ("heart", [mascot.HEART])):
+            for f in frames:
+                self.assertEqual(len({len(r) for r in f}), 1, name)
+                self.assertTrue(all(set(r) <= self.PAL for r in f), name)
+            self.assertEqual(len({(len(f), len(f[0])) for f in frames}), 1, name)   # frames of one size
+        self.assertLessEqual(set(mascot.GOLD_DRAGON), set("".join(sum(mascot.DRAGON.values(), []))))
+        for h in mascot.HATS.values():
+            self.assertTrue(all(re.fullmatch(r"#[0-9a-f]{6}", c) for c in h.values() if c))
+
+    def test_hidden_commands_stay_hidden(self):
+        from kopernikus import tui
+        listed = {c for c, _ in tui.COMMANDS}
+        self.assertFalse(listed & set(tui.SECRETS))
+        r = Renderer(Look(width=80, color="truecolor"))
+        for cmd in tui.SECRETS:
+            out = r.fun(cmd[1:])
+            self.assertTrue(out and out.strip(), cmd)
+        self.assertIsNone(Renderer(Look(width=80, color="standard")).fun("dragon"))
+        self.assertIsNone(r.fun("nothing"))
+
     def test_at_rest_he_is_the_picture_everyone_knows(self):
         f = mascot.wizard_frame("rest")
         ox, oy = mascot.BODY_AT
@@ -449,7 +470,9 @@ class WizardTest(unittest.TestCase):
     def test_special_days_and_their_hats(self):
         import datetime as dt
         days = {dt.date(2026, 12, 23): "xmas", dt.date(2026, 12, 27): None, dt.date(2026, 12, 31): "newyear",
-                dt.date(2027, 1, 1): "newyear", dt.date(2027, 2, 19): "birthday", dt.date(2027, 7, 4): None}
+                dt.date(2027, 1, 1): "newyear", dt.date(2027, 2, 19): "birthday", dt.date(2027, 7, 4): None,
+                dt.date(2027, 3, 14): "piday", dt.date(2027, 10, 31): "halloween", dt.date(2027, 8, 12): "perseids",
+                dt.date(2027, 8, 2): "eclipse", dt.date(2027, 8, 14): None}
         for d, want in days.items():
             self.assertEqual(mascot.fun_day(d), want, d)
         plain, pal = mascot.dressed(None, mascot.PALETTE)
@@ -464,6 +487,11 @@ class WizardTest(unittest.TestCase):
         head = Renderer(Look(width=100, color="truecolor")).header("0.5.0", "m/X-4bit", "ask", "/tmp", None, day="xmas")
         self.assertIn("214;59;59", head)                      # the red of the Santa hat
         self.assertNotIn("214;59;59", Renderer(Look(width=100, color="truecolor")).header("0.5.0", "m/X-4bit", "ask", "/tmp", None))
+        spooky = Renderer(Look(width=100, color="truecolor")).header("0.5.0", "m/X-4bit", "ask", "/tmp", None, day="halloween")
+        self.assertIn("255;140;26", spooky)                   # the pumpkin hat
+        self.assertIn("Happy Halloween", spooky)
+        for day in mascot.FUN_LINES:
+            self.assertTrue(day in mascot.HATS or day in ("newyear", "piday", "perseids", "eclipse"), day)
 
     def test_the_setting(self):
         from kopernikus import config

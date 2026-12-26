@@ -1193,10 +1193,28 @@ body.vscode .ws-btn { cursor: default; }
 .party { position: fixed; inset: 0; z-index: 79; pointer-events: none; overflow: hidden; transition: opacity .9s; }
 .party.done { opacity: 0; }
 .party .w-flake { animation-duration: 3.4s !important; }
+.w-bat { position: absolute; left: 0; line-height: 0; }
+.w-bat svg { display: block; }
+.ufo-fly { position: fixed; left: 0; z-index: 81; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; will-change: transform; }
+.ufo-fly svg { display: block; filter: drop-shadow(0 0 6px rgba(92, 200, 255, .45)); }
+.ufo-beam { position: fixed; z-index: 80; width: 60px; pointer-events: none; transition: height .6s ease-out;
+  background: linear-gradient(180deg, rgba(160, 230, 255, .55), rgba(160, 230, 255, .08)); clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%); }
+.eclipse { position: fixed; inset: 0; z-index: 78; pointer-events: none; }
+.ec-dim { position: absolute; inset: 0; background: #05030d; opacity: 0; }
+.ec-sky { position: absolute; top: 72px; right: 14%; width: 76px; height: 76px; }
+.ec-sky svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.ec-sky .ec-moon { left: 0; top: 0; transform: none; }
+.ec-sky .ec-sun { left: 0; top: 0; transform: none; }
+.ec-corona { opacity: 0; }
+.meteors { position: fixed; inset: 0; z-index: 79; pointer-events: none; overflow: hidden; }
+.w-shoot.big { width: 28px; height: 2px; animation-duration: 1.4s; }
+.heart-up { position: fixed; z-index: 82; pointer-events: none; line-height: 0; animation: heart-up 1.7s ease-out both; }
+.heart-up svg { display: block; }
+@keyframes heart-up { from { transform: translate(0, 0) scale(.6); opacity: 0; } 15% { opacity: 1; } to { transform: translate(var(--drift, 0), -110px) scale(1); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .mascot *, .orbit * { animation: none !important; }
   .orbit .o-moon:first-of-type { opacity: 1; }
-  .w-sky, .party, .dragon-fly { display: none; }
+  .w-sky, .party, .dragon-fly, .ufo-fly, .ufo-beam, .eclipse, .meteors, .heart-up { display: none; }
   .activity.live .a-fun { animation: none; background: none; color: var(--text-2); }
 }
 

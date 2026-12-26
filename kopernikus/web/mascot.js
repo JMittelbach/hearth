@@ -106,7 +106,11 @@
       "up": [14, 2],
       "forward": [18, 8]
     },
-    "sparkles": [[[0, 0, "w"]], [[0, 0, "w"], [1, 0, "s"], [-1, 0, "s"], [0, 1, "s"], [0, -1, "s"]], [[0, 0, "w"], [1, 0, "y"], [-1, 0, "y"], [0, 1, "y"], [0, -1, "y"], [2, 0, "s"], [-2, 0, "s"], [0, 2, "s"], [0, -2, "s"], [2, -2, "y"], [-2, 2, "y"], [2, 2, "y"], [-2, -2, "y"]]],
+    "sparkles": [
+      [[0, 0, "w"]],
+      [[0, 0, "w"], [1, 0, "s"], [-1, 0, "s"], [0, 1, "s"], [0, -1, "s"]],
+      [[0, 0, "w"], [1, 0, "y"], [-1, 0, "y"], [0, 1, "y"], [0, -1, "y"], [2, 0, "s"], [-2, 0, "s"], [0, 2, "s"], [0, -2, "s"], [2, -2, "y"], [-2, 2, "y"], [2, 2, "y"], [-2, -2, "y"]]
+    ],
     "dragon": {
       "up": [
         "......oo..............",
@@ -171,7 +175,15 @@
       "V": "#5ff0b0",
       "n": "#fff4d6",
       "f": "#ff8a3d",
-      "F": "#ffd166"
+      "F": "#ffd166",
+      "u": "#a9b1d6",
+      "U": "#6c74a3",
+      "q": "#5cc8ff",
+      "Q": "#d4f2ff",
+      "p": "#ff6fb1",
+      "X": "#6b5a8e",
+      "j": "#ff5c8a",
+      "J": "#ffc2d4"
     },
     "paletteLight": {
       "w": "#f5b400",
@@ -183,7 +195,15 @@
       "V": "#5ff0b0",
       "n": "#e9d9a8",
       "f": "#ff8a3d",
-      "F": "#ffd166"
+      "F": "#ffd166",
+      "u": "#a9b1d6",
+      "U": "#6c74a3",
+      "q": "#5cc8ff",
+      "Q": "#9fdcff",
+      "p": "#ff6fb1",
+      "X": "#4a3b6b",
+      "j": "#ff5c8a",
+      "J": "#ff9fbb"
     },
     "hats": {
       "xmas": {
@@ -199,6 +219,13 @@
         "s": "#ffd166",
         "tip": "#ffd166",
         "brim": null
+      },
+      "halloween": {
+        "h": "#ff8c1a",
+        "H": "#ffb35c",
+        "s": "#3a2410",
+        "tip": "#3ddc97",
+        "brim": "#2b1a3a"
       }
     },
     "verbs": {
@@ -256,7 +283,78 @@
         "Watching the night sky"
       ]
     },
-    "verbSeconds": 6
+    "verbSeconds": 6,
+    "goldDragon": {
+      "G": "#ffd166",
+      "D": "#c98f12",
+      "L": "#fff3c4",
+      "W": "#a8740a",
+      "V": "#ffe9a3"
+    },
+    "ufo": [
+      [
+        "......oooo......",
+        ".....oQqqqo.....",
+        "....oQqqqqqo....",
+        "..oooooooooooo..",
+        ".ouuuuuuuuuuuuo.",
+        "ouupuuyuupuuyuuo",
+        ".oUUUUUUUUUUUUo.",
+        "..oooooooooooo.."
+      ],
+      [
+        "......oooo......",
+        ".....oQqqqo.....",
+        "....oQqqqqqo....",
+        "..oooooooooooo..",
+        ".ouuuuuuuuuuuuo.",
+        "ouuyuupuuyuupuuo",
+        ".oUUUUUUUUUUUUo.",
+        "..oooooooooooo.."
+      ]
+    ],
+    "bat": [
+      [
+        "o.........o",
+        "oXo.....oXo",
+        "oXXo.o.oXXo",
+        ".oXXoXoXXo.",
+        "..oXXyXXo..",
+        "...ooooo..."
+      ],
+      [
+        "...........",
+        "....o.o....",
+        "...oXoXo...",
+        ".ooXXyXXoo.",
+        "oXXXoooXXXo",
+        "oo.......oo"
+      ]
+    ],
+    "heart": [
+      ".oo.oo.",
+      "ojJojjo",
+      "ojjjjjo",
+      ".ojjjo.",
+      "..ojo..",
+      "...o..."
+    ],
+    "funLines": {
+      "birthday": "Happy birthday, Nicolaus Copernicus! Born on 19 February 1473.",
+      "newyear": "Happy New Year! The Earth has gone around the Sun once more.",
+      "piday": "Happy π Day! 3.14159 26535 89793 23846…",
+      "halloween": "Happy Halloween! Even the dragon dressed up.",
+      "perseids": "The Perseids are falling tonight. Make a wish.",
+      "eclipse": "A solar eclipse today! Copernicus would have loved this."
+    },
+    "eclipses": [
+      "2026-08-12",
+      "2027-08-02",
+      "2028-07-22",
+      "2030-11-25",
+      "2031-11-14",
+      "2033-03-30"
+    ]
   };
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const calm = () => motion.matches;
@@ -265,17 +363,26 @@
   H.playful = () => !(H.S && H.S.config && H.S.config.playful === false);
   H.fun = { danceUntil: 0 };
 
-  /** Today's occasion, if any: xmas (20 to 26 December), newyear (31 December and
-   *  1 January) or birthday (Copernicus, born 19 February 1473). ?funday=xmas tries one. */
+  /** Today's occasion, as fun_day() in mascot.py: eclipse (a total solar eclipse), xmas
+   *  (20 to 26 December), newyear (31 December, 1 January), birthday (Copernicus, born
+   *  19 February 1473), piday (14 March), halloween (31 October), perseids (11 to 13
+   *  August). ?funday=halloween tries one. */
   H.funDay = function () {
     const forced = new URLSearchParams(location.search).get("funday") || H.store.get("funday");
     if (forced) return forced === "none" ? null : forced;
     const d = new Date(), m = d.getMonth() + 1, day = d.getDate();
+    const iso = `${d.getFullYear()}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    if (ART.eclipses.includes(iso)) return "eclipse";
     if (m === 12 && day >= 20 && day <= 26) return "xmas";
     if ((m === 12 && day === 31) || (m === 1 && day === 1)) return "newyear";
     if (m === 2 && day === 19) return "birthday";
+    if (m === 3 && day === 14) return "piday";
+    if (m === 10 && day === 31) return "halloween";
+    if (m === 8 && day >= 11 && day <= 13) return "perseids";
     return null;
   };
+  /** The welcome screen's line for today, if any. */
+  H.funLine = () => (H.playful() ? ART.funLines[H.funDay()] || null : null);
   const funHat = () => { const d = H.funDay(); return H.playful() && ART.hats[d] ? d : null; };
 
   // One frame as rows of palette letters, as wizard_frame() in mascot.py. A hat for the
@@ -323,7 +430,7 @@
     return (isLight ? ART.paletteLight : ART.palette)[ch] || PALETTE[ch] || "#ff00ff";
   }
 
-  function paint(rows, hat) {
+  function paint(rows, hat, swap) {
     const isLight = light();
     let out = "";
     rows.forEach((row, y) => {
@@ -333,7 +440,7 @@
         if (ch === ".") { x++; continue; }
         let n = 1;
         while (row[x + n] === ch) n++;
-        out += `<rect x="${x}" y="${y}" width="${n}" height="1" fill="${colorOf(ch, isLight, hat)}"/>`;
+        out += `<rect x="${x}" y="${y}" width="${n}" height="1" fill="${(swap && swap[ch]) || colorOf(ch, isLight, hat)}"/>`;
         x += n;
       }
     });
@@ -445,22 +552,25 @@
 
   // ---------------------------------------------------------------- the dragon
   const dragonCache = new Map();
-  function dragonSvg(frame, fire) {
-    const key = frame + (fire ? "F" : "") + (light() ? "L" : "D");
+  function dragonSvg(frame, fire, gold) {
+    const key = frame + (fire ? "F" : "") + (gold ? "G" : "") + (light() ? "L" : "D");
     if (!dragonCache.has(key)) {
       const rows = ART.dragon[frame].map((r) => r + ".....");
       if (fire) for (const [x, y, c] of ART.fire) rows[y] = rows[y].slice(0, x) + c + rows[y].slice(x + 1);
-      dragonCache.set(key, paint(rows, null));
+      dragonCache.set(key, paint(rows, null, gold ? ART.goldDragon : null));
     }
     return dragonCache.get(key);
   }
 
   let flying = false, rolled = new Set();
   H.dragon = {
-    /** Fly once across the window, breathing a little fire on the way. */
+    /** Fly once across the window, breathing a little fire on the way. Now and then
+     *  from the other side, and very rarely golden. */
     fly(opts = {}) {
       if (flying || calm() || !H.playful()) return false;
       flying = true;
+      const gold = opts.gold != null ? opts.gold : Math.random() < 1 / 15;
+      const back = opts.back != null ? opts.back : Math.random() < 0.3;
       const scale = opts.scale || 3, w = 27 * scale, hgt = 15 * scale;
       const el = document.createElement("div");
       el.className = "dragon-fly";
@@ -471,11 +581,16 @@
       document.body.append(el);
       const flaps = ["up", "mid", "down", "mid"];
       let i = 0, fire = false;
-      const draw = () => { g.innerHTML = dragonSvg(flaps[i % 4], fire); };
+      if (back) el.querySelector("svg").style.transform = "scaleX(-1)";
+      const draw = () => { g.innerHTML = dragonSvg(flaps[i % 4], fire, gold); };
       draw();
       const flap = setInterval(() => { i++; draw(); }, 115);
       const dur = opts.duration || 6200, dist = innerWidth + w + 40;
-      const frames = Array.from({ length: 9 }, (_, k) => ({ transform: `translate(${Math.round(-w - 20 + (dist * k) / 8)}px, ${Math.round(Math.sin(k * 1.1) * 14)}px)` }));
+      const frames = Array.from({ length: 9 }, (_, k) => {
+        const x = back ? innerWidth + 20 - (dist * k) / 8 : -w - 20 + (dist * k) / 8;
+        return { transform: `translate(${Math.round(x)}px, ${Math.round(Math.sin(k * 1.1) * 14)}px)` };
+      });
+      if (gold && H.toast) setTimeout(() => H.toast("A golden dragon! Hardly anyone sees one of those."), 900);
       const anim = el.animate(frames, { duration: dur, easing: "linear" });
       const t1 = setTimeout(() => { fire = true; draw(); }, dur * 0.46);
       const t2 = setTimeout(() => { fire = false; draw(); }, dur * 0.46 + 700);
@@ -530,9 +645,17 @@
           particle(s.el, "w-spark", { left: x + "%", top: y + "%", background: c, "--dx": Math.round(Math.cos(a) * r) + "px", "--dy": Math.round(Math.sin(a) * r) + "px" });
         }
         s.next = now + 900 + Math.random() * 1500;
+      } else if (s.day === "halloween") {
+        bat(s.el);
+        s.next = now + 2500 + Math.random() * 4000;
       } else {
         particle(s.el, "w-shoot", { left: (35 + Math.random() * 60).toFixed(1) + "%", top: (2 + Math.random() * 30).toFixed(1) + "%" });
-        s.next = now + 9000 + Math.random() * 16000;
+        s.next = now + (s.day === "perseids" ? 700 + Math.random() * 1600 : 9000 + Math.random() * 16000);
+        // rarely a visitor instead (at most every 30 minutes)
+        if (s.day !== "perseids" && Math.random() < 0.02 && now - (H.store.get("ufo-at") || 0) > 1800000) {
+          H.store.set("ufo-at", now);
+          H.ufo();
+        }
       }
     }
     if (!skies.size) { clearInterval(skyTimer); skyTimer = 0; }
@@ -547,7 +670,172 @@
     if (day === "birthday") falling(el, 30, CONFETTI);
     skies.add({ el, day, next: Date.now() + (day === "newyear" ? 600 : 2500 + Math.random() * 5000) });
     if (!skyTimer) skyTimer = setInterval(skyStep, 300);
+    if (day === "eclipse" && !eclipsed) { eclipsed = true; setTimeout(() => H.eclipse(), 1800); }
     return el;
+  };
+  let eclipsed = false;
+
+  // ---------------------------------------------------------------- small pixel sprites
+  const spriteCache = new Map();
+  function spriteSvg(name, rows, scale, cls = "") {
+    const key = name + (light() ? "L" : "D");
+    if (!spriteCache.has(key)) spriteCache.set(key, paint(rows, null));
+    const w = rows[0].length, hh = rows.length;
+    return `<svg class="${cls}" width="${w * scale}" height="${hh * scale}" viewBox="0 0 ${w} ${hh}" shape-rendering="crispEdges">${spriteCache.get(key)}</svg>`;
+  }
+
+  // A bat across the welcome sky (Halloween), flapping.
+  function bat(el) {
+    const b = document.createElement("i");
+    b.className = "w-bat";
+    const y = (6 + Math.random() * 30).toFixed(1), rtl = Math.random() < 0.5;
+    b.style.top = y + "%";
+    b.innerHTML = spriteSvg("bat0", ART.bat[0], 2) ;
+    let f = 0;
+    const flap = setInterval(() => { f ^= 1; b.innerHTML = spriteSvg("bat" + f, ART.bat[f], 2); }, 160);
+    el.append(b);
+    const a = b.animate([{ transform: `translate(${rtl ? "110%" : "-10%"}, 0)`, left: rtl ? "100%" : "0%" },
+      { transform: "translate(0, -12px)", left: "50%" }, { transform: `translate(${rtl ? "-10%" : "110%"}, 4px)`, left: rtl ? "0%" : "100%" }],
+      { duration: 4200 + Math.random() * 2000, easing: "ease-in-out" });
+    a.onfinish = a.oncancel = () => { clearInterval(flap); b.remove(); };
+  }
+
+  // ---------------------------------------------------------------- a visitor
+  // A UFO drifts over the window. Click it: it beams the astronomer up for a moment
+  // (on the welcome screen) and brings him back unharmed.
+  let ufoOut = false;
+  H.ufo = function () {
+    if (ufoOut || calm() || !H.playful()) return false;
+    ufoOut = true;
+    const scale = 3, w = 16 * scale;
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "ufo-fly";
+    el.title = "?";
+    el.setAttribute("aria-label", "A visitor");
+    let f = 0;
+    const draw = () => { el.innerHTML = spriteSvg("ufo" + f, ART.ufo[f], scale); };
+    draw();
+    const blink = setInterval(() => { f ^= 1; draw(); }, 320);
+    el.style.top = Math.round(48 + Math.random() * Math.max(40, innerHeight * 0.2)) + "px";
+    document.body.append(el);
+    const dist = innerWidth + w + 40;
+    const anim = el.animate(Array.from({ length: 7 }, (_, k) => ({
+      transform: `translate(${Math.round(-w - 20 + (dist * k) / 6)}px, ${Math.round(Math.sin(k * 1.7) * 10)}px)` })),
+    { duration: 9000, easing: "linear" });
+    const done = () => { clearInterval(blink); el.remove(); ufoOut = false; };
+    anim.onfinish = anim.oncancel = done;
+    el.addEventListener("click", () => { anim.pause(); abduct(el, anim); }, { once: true });
+    return true;
+  };
+  function abduct(ufo, anim) {
+    const wiz = document.querySelector("#welcome .wizard svg");
+    const beam = document.createElement("i");
+    beam.className = "ufo-beam";
+    const u = ufo.getBoundingClientRect();
+    Object.assign(beam.style, { left: u.left + u.width / 2 - 30 + "px", top: u.bottom - 4 + "px", height: "0px" });
+    document.body.append(beam);
+    if (H.toast) H.toast(wiz ? "Kopernikus was taken aboard for a closer look at the stars…" : "We come in peace. Carry on coding.");
+    if (!wiz) { setTimeout(() => { beam.remove(); anim.play(); }, 900); beam.style.height = "60px"; return; }
+    const r = wiz.getBoundingClientRect();
+    // the visitor moves over him, beams him up, and puts him back
+    const dx = r.left + r.width / 2 - (u.left + u.width / 2), dy = Math.max(0, r.top - 70 - u.top);
+    ufo.animate([{ transform: getComputedStyle(ufo).transform }, { transform: `translate(${u.left + dx}px, ${dy}px)` }],
+      { duration: 900, fill: "forwards", easing: "ease-in-out" }).onfinish = () => {
+      const nu = ufo.getBoundingClientRect();
+      Object.assign(beam.style, { left: nu.left + nu.width / 2 - 30 + "px", top: nu.bottom - 4 + "px", height: Math.max(20, r.bottom - nu.bottom) + "px" });
+      const lift = Math.max(20, r.top - nu.bottom + 8);
+      wiz.animate([{ transform: "none", opacity: 1 }, { transform: `translateY(-${lift}px) scale(.6)`, opacity: 0.2 },
+        { transform: `translateY(-${lift}px) scale(.6)`, opacity: 0 }, { transform: "none", opacity: 1 }],
+      { duration: 3600, easing: "ease-in-out" }).onfinish = () => {
+        beam.remove();
+        if (H.toast) H.toast("…and brought back unharmed. He says the view was heliocentric.");
+        ufo.animate([{ transform: `translate(${nu.left}px, ${dy}px)` }, { transform: `translate(${innerWidth + 60}px, ${dy - 60}px)` }],
+          { duration: 1400, easing: "ease-in", fill: "forwards" }).onfinish = () => anim.cancel();
+      };
+    };
+  }
+
+  // ---------------------------------------------------------------- an eclipse
+  // The Moon slides over the Sun; at totality the page dims and the corona shows.
+  // A pixel disc of radius r around (c, c); c defaults to r.
+  function disc(r, color, c = r) {
+    let out = "";
+    for (let y = -r; y <= r; y++) {
+      const half = Math.floor(Math.sqrt(r * r - y * y) + 0.3);
+      out += `<rect x="${c - half}" y="${y + c}" width="${half * 2 + 1}" height="1" fill="${color}"/>`;
+    }
+    return out;
+  }
+  let eclipsing = false;
+  H.eclipse = function () {
+    if (eclipsing || calm() || !H.playful()) return false;
+    eclipsing = true;
+    const R = 9, scale = 4, size = (R * 2 + 1) * scale;
+    const el = document.createElement("div");
+    el.className = "eclipse";
+    el.setAttribute("aria-hidden", "true");
+    const d = R * 2 + 1;
+    el.innerHTML = `<div class="ec-dim"></div><div class="ec-sky">` +
+      `<svg class="ec-corona" width="${size * 1.7}" height="${size * 1.7}" viewBox="-6 -6 ${d + 12} ${d + 12}" shape-rendering="crispEdges">${disc(R + 4, "rgba(255,241,168,.18)", R)}${disc(R + 2, "rgba(255,241,168,.35)", R)}</svg>` +
+      `<svg class="ec-sun" width="${size}" height="${size}" viewBox="0 0 ${d} ${d}" shape-rendering="crispEdges">${disc(R, "#ffd166")}${disc(R - 3, "#ffe9a3", R)}</svg>` +
+      `<svg class="ec-moon" width="${size}" height="${size}" viewBox="0 0 ${d} ${d}" shape-rendering="crispEdges">${disc(R, "#1b1530")}</svg></div>`;
+    document.body.append(el);
+    const moon = el.querySelector(".ec-moon");
+    const dur = 9000;
+    moon.animate([{ transform: `translateX(${size * 1.3}px)` }, { transform: "translateX(0)", offset: 0.45 },
+      { transform: "translateX(0)", offset: 0.6 }, { transform: `translateX(-${size * 1.3}px)` }], { duration: dur, easing: "ease-in-out" });
+    el.querySelector(".ec-corona").animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1, offset: 0.47 },
+      { opacity: 1, offset: 0.58 }, { opacity: 0, offset: 0.66 }, { opacity: 0 }], { duration: dur });
+    el.querySelector(".ec-dim").animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.47 }, { opacity: 0.55, offset: 0.58 }, { opacity: 0 }], { duration: dur });
+    setTimeout(() => { el.remove(); eclipsing = false; }, dur + 100);
+    if (H.toast) setTimeout(() => H.toast("Totality! The Sun's corona is out."), dur * 0.48);
+    return true;
+  };
+
+  // ---------------------------------------------------------------- a meteor shower
+  H.meteors = function (n = 26) {
+    if (calm() || !H.playful()) return false;
+    const layer = document.createElement("div");
+    layer.className = "meteors";
+    layer.setAttribute("aria-hidden", "true");
+    document.body.append(layer);
+    for (let k = 0; k < n; k++) {
+      setTimeout(() => particle(layer, "w-shoot big", { left: (20 + Math.random() * 80).toFixed(1) + "%", top: (Math.random() * 45).toFixed(1) + "%" }),
+        k * 160 + Math.random() * 300);
+    }
+    setTimeout(() => layer.remove(), n * 160 + 2000);
+    return true;
+  };
+
+  // ---------------------------------------------------------------- thanks
+  // Thank him and a few hearts float up from where you typed.
+  H.hearts = function (from) {
+    if (calm() || !H.playful() || !from) return;
+    const r = from.getBoundingClientRect();
+    for (let k = 0; k < 5; k++) {
+      const p = document.createElement("i");
+      p.className = "heart-up";
+      p.innerHTML = spriteSvg("heart", ART.heart, 3);
+      Object.assign(p.style, { left: r.left + r.width / 2 - 10 + (Math.random() * 60 - 30) + "px", top: r.top - 10 + "px",
+        animationDelay: (k * 0.18).toFixed(2) + "s", "--drift": Math.round(Math.random() * 40 - 20) + "px" });
+      p.addEventListener("animationend", () => p.remove());
+      document.body.append(p);
+    }
+  };
+  H.isThanks = (text) => /^\s*(thanks|thank you|thank u|thx|ty|danke|dankeschön|danke schön|vielen dank|merci|gracias|grazie|cheers)\b/i.test(text || "") && (text || "").length < 120;
+
+  // ---------------------------------------------------------------- hidden commands
+  // Typed in the chat box; not listed anywhere. Returns true when it was one.
+  H.secret = function (text) {
+    if (!H.playful()) return false;
+    const cmd = (text || "").trim().toLowerCase();
+    const fns = { "/dragon": () => H.dragon.fly({ top: 90 }) || true, "/party": () => { H.party(); return true; },
+      "/ufo": () => H.ufo() || true, "/eclipse": () => H.eclipse() || true, "/meteors": () => H.meteors() || true };
+    if (!fns[cmd]) return false;
+    if (calm() && H.toast) H.toast("Your computer asks for reduced motion, so the sky stays still.");
+    fns[cmd]();
+    return true;
   };
 
   // ---------------------------------------------------------------- a party

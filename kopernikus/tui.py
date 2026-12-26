@@ -56,6 +56,7 @@ COMMANDS = [
     ("/web", "Open this chat in the browser"),
     ("/quit", "Exit"),
 ]
+SECRETS = ("/dragon", "/ufo", "/party", "/meteors", "/eclipse")      # hidden: easter eggs
 ALIASES = {"/exit": "/quit", "/q": "/quit", "/clear": "/new", "/?": "/help"}
 EXIT_WORDS = ("exit", "quit")   # typed alone, as in a shell, they end kop
 ARGS = {
@@ -1008,6 +1009,9 @@ class TUI:
             "/diff": self.c_diff, "/commit": self.c_commit, "/status": self.c_status,
             "/web": self.c_web, "/quit": self.c_quit,
         }.get(cmd)
+        if handler is None and cmd in SECRETS and self.playful():   # not listed anywhere
+            self.emit(self.r.fun(cmd[1:]) or self.r.note("Your terminal cannot show pixels.", "info"))
+            return
         if handler is None:
             matches = [c for c, _ in COMMANDS if c.startswith(cmd)]
             hint = f" Did you mean {matches[0]}?" if matches else " /help lists them."

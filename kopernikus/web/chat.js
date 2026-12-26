@@ -1043,6 +1043,10 @@
     if (!text && !withImages) { if (running()) stop(); return; }
     const sl = SLASH.find((s) => s.cmd === text);
     if (sl && !withImages) { runSlash(sl.cmd); return; }
+    if (!withImages && typeof textArg !== "string" && H.secret && H.secret(text)) {     // a hidden one
+      t.value = ""; autosize(); renderRun();
+      return;
+    }
     try {
       if (!S.sid) {
         const ws = await H.workspaceForNewChat();
@@ -1057,6 +1061,7 @@
       }
       S.stick = true;
       const thought = running();
+      if (H.isThanks && H.isThanks(text)) H.hearts($("#composer"));
       const r = await api("POST", `/api/sessions/${S.sid}/messages`, { text, mode, attachments });
       if (thought && r && r.started) reconnect();     // the page was behind: catch up
     } catch (e) {
@@ -1244,7 +1249,8 @@
     if (ws) {
       w.append(mark, h("h2", {}, "What should we work on?"),
         h("p", {}, "In ", h("b", {}, H.base(ws)), ` · runs locally with ${model}`));
-      if (H.playful() && H.funDay() === "birthday") w.append(h("p", { class: "w-fun" }, "Happy birthday, Nicolaus Copernicus! Born on 19 February 1473."));
+      const line = H.funLine && H.funLine();
+      if (line) w.append(h("p", { class: "w-fun" }, line));
       if (banner) w.append(banner);
       const cards = h("div", { class: "cards two" });
       for (const [title, text] of SUGGESTIONS) {
