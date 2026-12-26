@@ -63,7 +63,7 @@ ARGS = {
     "/effort": [(e, EFFORT_INFO[e][1]) for e in EFFORTS],
     "/model": [("qwen4", "Qwen4 35B-A3B, the newest (downloads it)"), ("9b", "Qwen3.5 9B, the default"),
                ("qwen3.5-35b", "Qwen3.5 35B-A3B"), ("coder", "Qwen3 Coder 30B-A3B"), ("4b", "Qwen3.5 4B"),
-               ("2b", "Qwen3.5 2B")],
+               ("2b", "Qwen3.5 2B"), ("uncensored", "an uncensored Qwen, without refusals (downloads it)")],
 }
 KEYS = [
     ("enter", "send · queues while Kopernikus works"),
@@ -1120,6 +1120,8 @@ class TUI:
                     detail += " · needs kop update"
                 if m.get("new"):
                     detail += " · new"
+                if m.get("uncensored"):
+                    detail += " · uncensored"
                 if m.get("maker"):
                     detail = f"{m['maker']} · {detail}"
             opts.append((self._name(repo), detail, False))

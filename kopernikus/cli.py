@@ -193,6 +193,8 @@ def cmd_models(a, cfg):
             notes.append(_style("33", "needs kop update"))
         if m.get("new"):
             notes.append("new")
+        if m.get("uncensored"):
+            notes.append(_style("33", "uncensored"))
         mark = _style("35", "●") if m["id"] == current else _style("32", "✓") if m.get("installed") else " "
         word = speed_words.get(m.get("speed")) if m.get("fit") != "too_big" else None
         pace = _style(speed_style.get(m.get("speed"), "0"), f"{word:<8}") if word else " " * 8

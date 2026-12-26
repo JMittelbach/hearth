@@ -178,6 +178,7 @@
     $("#toggle-side").addEventListener("click", toggleSide);
     $("#model-chip").addEventListener("click", H.openModelMenu);
     $("#embed-back").addEventListener("click", () => H.setView("history"));
+    $("#embed-chats").addEventListener("click", () => H.setView(S.view === "history" ? "chat" : "history"));
     $("#embed-new").addEventListener("click", () => H.newChat());
     $("#embed-agents").addEventListener("click", () => H.setView(S.view === "agents" ? "chat" : "agents"));
     $("#embed-settings").addEventListener("click", () => H.setView(S.view === "settings" ? "chat" : "settings"));
@@ -194,6 +195,7 @@
         // Typing in the editor or a terminal: Escape belongs to them, it never stops the agent.
         const at = document.activeElement;
         if (at && at.closest && at.closest("#preview, #termpanel")) return;
+        if (H.dictating && H.dictating()) { e.preventDefault(); H.cancelDictation(); return; }
         if (H.running() && S.view === "chat") { e.preventDefault(); H.stop(); return; }
         if (S.view !== "chat") { H.setView("chat"); return; }
       }

@@ -41,6 +41,7 @@
           <h1 id="session-title" class="session-title" title="Double-click to rename"></h1>
         </div>
         <div class="embed-actions">
+          <button id="embed-chats" class="icon-btn" type="button" title="Chats" aria-label="Chats" data-icon="chat"></button>
           <button id="embed-new" class="icon-btn" type="button" title="New chat" data-icon="plus"></button>
           <button id="embed-agents" class="icon-btn" type="button" title="Agents" data-icon="bot"></button>
           <button id="embed-settings" class="icon-btn" type="button" title="Settings" data-icon="gear"></button>
@@ -67,6 +68,8 @@
             <button id="model-chip" class="cb-pill model-chip" type="button" title="Model and reasoning effort">
               <span class="dot"></span><span class="model-name">…</span><span class="effort"></span><span data-icon="chevron-down"></span>
             </button>
+            <button id="dictate" class="cb-icon dictate hidden" type="button" title="Dictate" aria-label="Dictate" aria-pressed="false" data-icon="mic"></button>
+            <button id="queue-btn" class="cb-icon hidden" type="button" title="Queue: sent when Kopernikus is done (Tab)" aria-label="Queue" data-icon="queue"></button>
             <button id="send" class="send" type="submit" title="Send (Enter)" data-icon="arrow-up"></button>
           </div>
           <input id="file-input" type="file" multiple hidden>

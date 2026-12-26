@@ -36,6 +36,7 @@ DEFAULTS = {
     "accent": "violet",
     "show_memory": False,          # a small memory meter in the app, VS Code and the terminal
     "playful": True,               # Kopernikus waves his wand, says what he does in his own words, the odd dragon
+    "dictation_language": "",      # the microphone button: "" = the Mac's language, or e.g. "de-DE"
     "terminal_shell": "",          # the web app's terminal: "" = the login shell
     "terminal_font_size": 13,
 }
@@ -98,6 +99,12 @@ def _shell(v):
     return v
 
 
+def _language(v):
+    if not isinstance(v, str) or len(v) > 20 or not all(c.isalnum() or c in "-_" for c in v):
+        raise ValueError("expected a language code such as de-DE or en-US, or empty")
+    return v
+
+
 def _model(v):
     if not isinstance(v, str) or not v.strip() or len(v) > 200:
         raise ValueError("expected a model name")
@@ -123,6 +130,7 @@ EDITABLE = {
     "show_memory": _bool,
     "playful": _bool,
     "disk_cache_gb": _choice(DISK_CACHE_SIZES),
+    "dictation_language": _language,
     "terminal_shell": _shell,
     "terminal_font_size": _int(10, 24),
 }

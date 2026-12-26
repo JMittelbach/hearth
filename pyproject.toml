@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kopernikus"
-version = "0.5.1"
+version = "0.6.0"
 description = "A local coding agent for macOS and Linux, powered by MLX"
 requires-python = ">=3.11"
 dependencies = ["mlx-lm>=0.32.2,<0.33", "rich>=13.7", "prompt_toolkit>=3.0.43", "pillow>=10.0", "requests>=2.31"]
@@ -17,4 +17,5 @@ kop = "kopernikus.cli:main"
 packages = ["kopernikus", "kopernikus.web"]
 
 [tool.setuptools.package-data]
+"kopernikus" = ["*.swift"]
 "kopernikus.web" = ["*.html", "*.js", "*.css", "*.svg"]

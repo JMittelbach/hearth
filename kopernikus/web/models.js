@@ -172,6 +172,7 @@
       h("div", { class: "mrow-icon", html: chipArt(m) }),
       h("div", { class: "mrow-main" },
         h("div", { class: "mrow-title" }, h("b", {}, m.name), m.new ? h("span", { class: "mc new" }, "New") : null,
+          m.uncensored ? h("span", { class: "mc uncensored", title: "Its refusals were removed: it answers requests other models decline. You are responsible for what you do with it." }, "Uncensored") : null,
           m.id === (data && data.recommended) && !m.installed ? h("span", { class: "mc rec" }, "Recommended") : null,
           h("span", { class: "mrow-meta" }, meta(m))),
         m.text ? h("div", { class: "mrow-text" }, m.text) : null,

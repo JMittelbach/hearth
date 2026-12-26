@@ -131,7 +131,7 @@
     page.append(wrap);
     view.append(page);
     wrap.append(h("div", { class: "page-head" },
-      VS ? h("button", { class: "icon-btn", type: "button", title: "Back to chat", html: icon("corner"), onclick: () => H.setView("chat") }) : null,
+      VS ? h("button", { class: "icon-btn", type: "button", title: "Back to the chat", "aria-label": "Back to the chat", html: icon("chat"), onclick: () => H.setView("chat") }) : null,
       h("div", { class: "ph-text" }, h("h2", {}, "Settings"), h("p", {}, "Changes are saved right away and apply to new requests."))));
     if (!c) { wrap.append(h("div", { class: "panel-empty" }, h("span", { class: "spin" }))); return; }
 
@@ -307,19 +307,28 @@
       content.push(H.popItem({ label: H.modelLabel(d.repo), sub: "Downloading · " + H.downloadLine(d), icon: "download", onclick: () => H.openModels() }));
     }
     if (!data.models.length && !(H.activeDownloads && H.activeDownloads().length)) content.push(h("div", { class: "pop-note" }, "No models downloaded yet."));
-    content.push(H.popItem({ label: "Get more models…", sub: "Qwen3.5, Qwen4 and any MLX model", icon: "plus", onclick: () => H.openModels() }));
+    content.push(H.popItem({ label: "Get more models…", icon: "plus", onclick: () => H.openModels() }));
     if (canThink()) {
-      const cur = H.currentSetting ? H.currentSetting("effort") || "off" : "off";
+      // one row of four, the chosen one explained below: the menu stays small
+      let cur = H.currentSetting ? H.currentSetting("effort") || "off" : "off";
+      const note = h("div", { class: "seg-note" });
+      const segs = H.EFFORTS.map((x) => h("button", { class: "seg", type: "button", role: "radio", title: x.text,
+        onclick: () => { cur = x.key; show(); H.patchSettings({ effort: x.key }); } }, x.label));
+      const show = () => {
+        H.EFFORTS.forEach((x, i) => { segs[i].classList.toggle("on", x.key === cur); segs[i].setAttribute("aria-checked", String(x.key === cur)); });
+        note.textContent = (H.EFFORTS.find((x) => x.key === cur) || H.EFFORTS[0]).text;
+      };
+      show();
       content.push(h("div", { class: "pop-sep" }), h("div", { class: "pop-label" }, "Reasoning effort"),
-        ...H.EFFORTS.map((x) => H.popItem({ label: x.label, sub: x.text, icon: x.key === "off" ? "zap" : "spark",
-          checked: x.key === cur, onclick: () => H.patchSettings({ effort: x.key }) })));
+        h("div", { class: "pop-seg", role: "radiogroup", "aria-label": "Reasoning effort" }, ...segs), note);
     }
     if (S.engine && S.engine.state === "ready") {
       content.push(h("div", { class: "pop-sep" }), H.popItem({ label: "Unload from memory", icon: "x", onclick: async () => {
         try { await api("POST", "/api/models/unload"); H.pollStatus(); toast("Memory freed"); } catch (e) { toast(e.message, "error"); }
       } }));
     }
-    H.popover(chip, content, { above: true, align: "right", width: 300 });
+    const pop = H.popover(chip, content, { above: true, align: "right", width: 264 });
+    if (pop) pop.classList.add("compact");
   };
 
   H.renderModelChip = function renderModelChip() {

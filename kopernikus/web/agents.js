@@ -157,7 +157,7 @@
     const wrap = h("div", { class: "page-inner" });
     page.append(wrap);
     wrap.append(h("div", { class: "page-head" },
-      VS ? h("button", { class: "icon-btn", type: "button", title: "Back to chat", html: icon("corner"), onclick: () => H.setView("chat") }) : null,
+      VS ? h("button", { class: "icon-btn", type: "button", title: "Back to the chat", "aria-label": "Back to the chat", html: icon("chat"), onclick: () => H.setView("chat") }) : null,
       h("div", { class: "ph-text" }, h("h2", {}, "Agents"),
         h("p", {}, "Agents work on their own in a project, on demand or on a schedule. One runs at a time, in the background. You get a notification when one finishes or needs your approval.")),
       h("button", { class: "btn primary", type: "button", onclick: () => H.editAgent() }, icon("plus"), "New agent")));

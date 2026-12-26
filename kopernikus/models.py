@@ -55,7 +55,9 @@ def _model(repo, name, family, size_gb, params_b, active_b=None, *, bits=4, moe=
     tools: good, or basic for models that manage simple tool calls but lose track in
       long tasks.
     needs: software besides mlx-lm (vlm: mlx-vlm, audio: mlx-audio).
-    vision: Kopernikus can show it images (so far only Qwen models)."""
+    vision: Kopernikus can show it images (so far only Qwen models).
+    uncensored: its refusals were removed (abliterated). Shown with a warning and never
+      picked by itself: no recommendation, no short name unless the words ask for it."""
     return {"id": repo, "name": name, "family": family, "maker": FAMILIES[family][1], "bits": bits,
             "size_gb": size_gb, "params_b": params_b, "active_b": active_b or params_b,
             "moe": bool(active_b) if moe is None else moe, "thinking": thinking, "vision": vision,
@@ -80,6 +82,21 @@ CATALOG = [
            vision=True, needs=("vlm",), text="The newest Qwen, in 3 bit to fit 48 GB.", new=True),
     _model("mlx-community/Qwen4-35B-A3B-4bit", "Qwen4 35B-A3B", "qwen", 32.2, 35, 3, thinking=True,
            vision=True, needs=("vlm",), text="The newest Qwen in 4 bit, for 64 GB and more.", new=True),
+    # Uncensored Qwen: community builds with the refusals removed ("abliterated"). Each one
+    # was checked against the installed MLX without downloading it (names, shapes and
+    # chat format of every weight), not run with real weights yet.
+    _model("vanch007/Huihui-Qwen3.5-9B-abliterated-mlx-4bit", "Qwen3.5 9B Uncensored", "qwen", 6.0, 9,
+           thinking=True, vision=True, uncensored=True,
+           text="huihui-ai's abliterated Qwen3.5 9B: the default model without its refusals."),
+    _model("mlx-community/Josiefied-Qwen3-8B-abliterated-v1-4bit", "Qwen3 8B Josiefied Uncensored", "qwen", 4.6, 8,
+           thinking=True, uncensored=True,
+           text="Gökdeniz Gülmez's Josiefied Qwen3 8B, abliterated and tuned to answer everything."),
+    _model("vanch007/Huihui-Qwen3.6-35B-A3B-abliterated-mlx-4bit", "Qwen3.6 35B-A3B Uncensored", "qwen", 20.4, 35, 3,
+           thinking=True, vision=True, uncensored=True,
+           text="huihui-ai's abliterated Qwen3.6 35B-A3B: smart and quick, without refusals."),
+    _model("mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp", "Qwen4 35B-A3B Uncensored", "qwen", 30.9, 35, 3,
+           bits=3, thinking=True, vision=True, needs=("vlm",), uncensored=True, new=True,
+           text="huihui-ai's abliterated Qwen4, the best-known uncensored Qwen4. Mixed 3 to 8 bit."),
     _model("mlx-community/Qwen3.5-122B-A10B-4bit", "Qwen3.5 122B-A10B", "qwen", 69.6, 122, 10, thinking=True,
            vision=True, text="Large and capable: 10B of its 122B parameters work on each word."),
     # Mistral
@@ -233,7 +250,8 @@ def recommended(mem_gb: float | None = None) -> str:
     default = next(m for m in CATALOG if m.get("default"))
     if not budget or fit(default["size_gb"], budget_gb=budget) == "fits":
         return default["id"]
-    ok = [m for m in CATALOG if not missing(m) and fit(m["size_gb"], budget_gb=budget) == "fits"]
+    ok = [m for m in CATALOG if not missing(m) and not m.get("uncensored")
+          and fit(m["size_gb"], budget_gb=budget) == "fits"]
     pool = [m for m in ok if m["family"] == "qwen"] or ok
     if pool:
         return max(pool, key=lambda m: m["size_gb"])["id"]
@@ -244,7 +262,7 @@ def smarter(view: list, rec: str | None = None) -> str | None:
     """The smartest model that still runs well here (it fits, is quick enough and good
     with tools), when that is a bigger one than the recommended model."""
     ok = [m for m in view if m.get("fit") == "fits" and not m.get("update") and m.get("tools") == "good"
-          and m.get("speed") in ("fast", "ok")]
+          and m.get("speed") in ("fast", "ok") and not m.get("uncensored")]
     if not ok:
         return None
     best = max(ok, key=lambda m: (m["params_b"], bool(m.get("new")), m["size_gb"]))
@@ -275,6 +293,9 @@ def _choose(hits: list, budget: float, hw: dict) -> dict:
     return min(hits, key=lambda m: m["size_gb"])
 
 
+UNCENSORED_WORDS = ("uncensor", "ablit", "huihui", "josie")
+
+
 def resolve(name: str, mem_gb: float | None = None) -> str:
     """A Hugging Face name, or a catalog model by a short name such as "qwen4", "9b",
     "mistral" or "gemma". Several matches: the default model, else the best one for this
@@ -300,11 +321,16 @@ def resolve(name: str, mem_gb: float | None = None) -> str:
         text = _key(m["name"] + m["id"].split("/")[-1] + FAMILIES[m["family"]][0] + m["maker"])
         return all(w in text for w in words)
 
+    # an uncensored model only when the words ask for one ("uncensored", "abliterated")
+    asked = any(w.startswith(UNCENSORED_WORDS) for w in words)
+    pool = [m for m in CATALOG if asked or not m.get("uncensored")]
     hits = []
     for test in (family, by_words, lambda m: by_words(m, wide=True), by_text):
-        hits = [m for m in CATALOG if words and test(m)]
+        hits = [m for m in pool if words and test(m)]
         if hits:
             break
+    if asked:                           # "qwen4 uncensored": the uncensored one, not every Qwen4
+        hits = [m for m in hits if m.get("uncensored")] or hits
     if not hits:
         names = ", ".join(v[0].lower() for v in FAMILIES.values())
         raise ValueError(f"Unknown model {name!r}. Give a Hugging Face name such as "

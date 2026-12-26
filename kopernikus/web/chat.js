@@ -28,18 +28,49 @@
     H.store.set("last:" + (CFG.workspace || ""), S.sid);
     renderHeader(); renderRun(); renderQueue(); renderWelcome();
     H.emit("session-open", S.sid);
-    if (!S.sid) return;
-    const id = S.sid;
+    if (S.sid) connect(S.sid);
+  };
+
+  // ---------------------------------------------------------------- the event stream
+  // The server sends something at least every 15 s. A stream that goes quiet for longer
+  // died without saying so (a laptop that slept, a webview that was hidden): it is
+  // replaced, and the fresh snapshot sets the chat right (a run that ended meanwhile no
+  // longer shows as running).
+  const QUIET_MS = 40000;
+  function connect(id) {
+    if (S.es) { S.es.close(); S.es = null; }
     const es = new EventSource(H.withToken(`${CFG.api}/api/sessions/${id}/events`));
     S.es = es;
-    es.onmessage = (e) => { if (S.sid === id) handle(JSON.parse(e.data)); };
+    S.heard = Date.now();
+    es.onmessage = (e) => {
+      if (S.sid !== id || S.es !== es) return;
+      S.heard = Date.now();
+      handle(JSON.parse(e.data));
+    };
     es.onerror = () => {
-      if (S.sid !== id) return;
+      if (S.sid !== id || S.es !== es) return;
       api("GET", "/api/sessions/" + id).catch((err) => {
         if (/^Not found/.test(err.message)) { es.close(); H.openSession(null); H.emit("sessions-changed"); }
       });
     };
-  };
+  }
+  function reconnect() { if (S.sid) connect(S.sid); }
+  H.reconnect = reconnect;
+  function checkStream(maxQuiet) {
+    if (!S.sid) return;
+    const dead = !S.es || S.es.readyState === 2;
+    if (dead || Date.now() - (S.heard || 0) > maxQuiet) reconnect();
+  }
+  setInterval(() => checkStream(QUIET_MS), 5000);
+  // back from sleep or from another tab: check at once rather than at the next tick
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    checkStream(hiddenAt && Date.now() - hiddenAt > 10000 ? 0 : QUIET_MS);
+    H.emit("sessions-changed");
+  });
+  window.addEventListener("online", () => checkStream(0));
+  window.addEventListener("pageshow", (e) => { if (e.persisted) checkStream(0); });
 
   H.createSession = async function createSession(workspace) {
     const s = await api("POST", "/api/sessions", { workspace });
@@ -726,17 +757,18 @@
     const busy = running();
     const send = $("#send");
     const hasText = !!input().value.trim() || S.pending.length > 0;
-    const mode = busy && !hasText ? "stop" : busy ? "queue" : "send";
+    const mode = busy && !hasText ? (S.stopping ? "stopping" : "stop") : busy ? "steer" : "send";
     send.dataset.mode = mode;
     send.className = "send " + mode;
-    send.innerHTML = icon(mode === "stop" ? "stop" : mode === "queue" ? "queue" : "arrow-up");
-    send.title = mode === "stop" ? "Stop (Esc)" : mode === "queue" ? H.keys("Queue (Enter) · Send now (⌘Enter)") : "Send (Enter)";
-    send.disabled = mode === "send" && !hasText;
+    send.innerHTML = mode === "stopping" ? '<span class="spin"></span>' : icon(mode === "stop" ? "stop" : "arrow-up");
+    send.title = mode === "stop" ? "Stop (Esc)" : mode === "stopping" ? "Stopping…" : mode === "steer" ? "Send now: Kopernikus reads it right away (Enter)" : "Send (Enter)";
+    send.disabled = (mode === "send" && !hasText) || mode === "stopping";
+    $("#queue-btn").classList.toggle("hidden", mode !== "steer");
     const hint = $("#hint");
-    if (busy && hasText) hint.innerHTML = H.keys("<kbd>Enter</kbd> queue · <kbd>⌘Enter</kbd> send now");
-    else if (busy) hint.innerHTML = "<kbd>Esc</kbd> stop";
+    if (busy && hasText) hint.innerHTML = "<kbd>Enter</kbd> send now · <kbd>Tab</kbd> queue";
+    else if (busy) hint.innerHTML = S.stopping ? "Stopping…" : "<kbd>Esc</kbd> stop";
     else hint.textContent = "";
-    input().placeholder = busy ? "Queue a follow-up…" : S.session || VS ? "Ask Kopernikus anything…" : "Ask Kopernikus to do something in a project…";
+    input().placeholder = busy ? "Steer Kopernikus, or queue a follow-up…" : S.session || VS ? "Ask Kopernikus anything…" : "Ask Kopernikus to do something in a project…";
     renderMeter();
   }
   H.renderRun = renderRun;
@@ -1024,7 +1056,9 @@
         if (withImages) { S.pending.forEach((p) => p.url && URL.revokeObjectURL(p.url)); S.pending = []; renderAttachments(); }
       }
       S.stick = true;
-      await api("POST", `/api/sessions/${S.sid}/messages`, { text, mode, attachments });
+      const thought = running();
+      const r = await api("POST", `/api/sessions/${S.sid}/messages`, { text, mode, attachments });
+      if (thought && r && r.started) reconnect();     // the page was behind: catch up
     } catch (e) {
       if (typeof textArg !== "string" && !t.value) { t.value = text; autosize(); }
       toast(e.message, "error");
@@ -1032,11 +1066,115 @@
   }
   H.submit = submit;
 
+  // Stop always ends in a stopped chat: the server waits for the run and, if a step does
+  // not listen, lets it go; a run the page only thought was going on is cleared here.
   async function stop() {
-    if (!S.sid) return;
-    try { await api("POST", `/api/sessions/${S.sid}/stop`); } catch (e) { toast(e.message, "error"); }
+    if (!S.sid || S.stopping) return;
+    const id = S.sid;
+    S.stopping = true; renderRun();
+    try {
+      const r = await api("POST", `/api/sessions/${id}/stop`);
+      if (S.sid === id && r && r.running === false && running()) {
+        S.run = { state: "idle" }; S.dirtyAll = true; schedule();
+        renderQueue(); H.emit("sessions-changed");
+        reconnect();
+      }
+    } catch (e) {
+      if (/^Not found/.test(e.message)) { H.openSession(null); H.emit("sessions-changed"); }
+      else toast(e.message, "error");
+    } finally {
+      S.stopping = false;
+      renderRun();
+    }
   }
   H.stop = stop;
+
+  // ---------------------------------------------------------------- dictation
+  // The microphone button. A helper on this Mac listens (dictation.py: macOS speech
+  // recognition, on the device where the language allows) and the words appear in the
+  // box as they are recognized, where the cursor was. Click again, or Enter, to finish;
+  // Esc throws the dictated words away.
+  const D = { id: null, state: "idle", before: "", after: "", ready: false, frozen: false, send: false };
+  H.dictating = () => D.state !== "idle";
+  async function initDictation() {
+    try {
+      const st = await api("GET", "/api/dictation");
+      D.ready = !!st.ready;
+      $("#dictate").classList.toggle("hidden", !st.available);
+    } catch { /* an older server: no button */ }
+  }
+  H.initDictation = initDictation;
+
+  function setMic(state) {
+    D.state = state;
+    const b = $("#dictate");
+    b.classList.toggle("on", state === "listening");
+    b.classList.toggle("busy", state === "starting" || state === "stopping");
+    b.setAttribute("aria-pressed", String(state !== "idle"));
+    b.title = state === "listening" ? "Listening… click or press Enter to finish, Esc to discard"
+      : state === "starting" ? "Starting dictation…" : state === "stopping" ? "Finishing…" : "Dictate";
+    b.innerHTML = state === "starting" || state === "stopping" ? '<span class="spin"></span>' : icon("mic");
+  }
+
+  function putDictated(text) {
+    if (D.frozen) return;
+    const t = input();
+    const gap = D.before && !/\s$/.test(D.before) && text ? " " : "";
+    t.value = D.before + gap + text + D.after;
+    const at = (D.before + gap + text).length;
+    t.setSelectionRange(at, at);
+    autosize(); renderRun();
+  }
+
+  async function toggleDictation() {
+    if (D.state === "listening" || D.state === "starting") return finishDictation();
+    if (D.state !== "idle") return;
+    const t = input();
+    D.before = t.value.slice(0, t.selectionStart);
+    D.after = t.value.slice(t.selectionEnd);
+    D.frozen = false; D.send = false;
+    setMic("starting");
+    if (!D.ready) toast("Setting up dictation on this Mac (only the first time)…");
+    try {
+      const r = await api("POST", "/api/dictation", {});
+      D.id = r.id; D.ready = true;
+      pollDictation(r.id);
+    } catch (e) { setMic("idle"); toast(e.message, "error"); }
+  }
+
+  async function pollDictation(id) {
+    let s;
+    try { s = await api("GET", `/api/dictation/${id}`); }
+    catch (e) { if (D.id === id) { D.id = null; setMic("idle"); toast(e.message, "error"); } return; }
+    if (D.id !== id) return;
+    if (s.state === "listening" && D.state === "starting") setMic("listening");
+    if (s.text) putDictated(s.text);
+    if (s.state === "done" || s.state === "error") {
+      D.id = null; setMic("idle");
+      if (s.state === "error") toast(s.error || "Dictation failed", "error");
+      input().focus();
+      if (D.send && s.state === "done" && input().value.trim()) submit(undefined, running() ? "steer" : "auto");
+      return;
+    }
+    setTimeout(() => pollDictation(id), 150);
+  }
+
+  async function finishDictation(send) {
+    if (!D.id) { if (D.state !== "starting") setMic("idle"); return; }
+    D.send = !!send;
+    setMic("stopping");
+    try { await api("POST", `/api/dictation/${D.id}/stop`); } catch { /* it ends by itself */ }
+  }
+
+  function cancelDictation() {
+    D.frozen = true;
+    const t = input();
+    t.value = D.before + D.after;
+    t.setSelectionRange(D.before.length, D.before.length);
+    autosize(); renderRun();
+    finishDictation(false);
+  }
+  H.cancelDictation = cancelDictation;
 
   // ---------------------------------------------------------------- queue
   function renderQueue() {
@@ -1051,8 +1189,8 @@
     for (const item of q) {
       const row = h("div", { class: "q-item" + (item.steer ? " steer" : "") },
         h("span", { class: "q-text", title: item.text }, item.text.replace(/\s+/g, " ")),
-        item.steer ? h("span", { class: "q-badge" }, "at next step")
-          : h("button", { class: "q-btn primary", type: "button", title: busy ? "Send at the next step, without stopping Kopernikus" : "Send now",
+        item.steer ? h("span", { class: "q-badge" }, "sending now…")
+          : h("button", { class: "q-btn primary", type: "button", title: busy ? "Send now: Kopernikus ends its current step and reads it" : "Send now",
             onclick: () => queueAction(item, "send") }, icon("send"), busy ? "Send now" : "Send"),
         h("button", { class: "q-btn", type: "button", title: "Edit", "aria-label": "Edit",
           onclick: async () => { if (await queueAction(item, "remove")) H.insertText(item.text); } }, icon("pencil")),
@@ -1165,9 +1303,16 @@
     $("#composer").addEventListener("submit", (e) => {
       e.preventDefault();
       const mode = $("#send").dataset.mode;
-      if (mode === "stop") stop(); else submit();
+      if (mode === "stop") stop();
+      else if (mode !== "stopping") submit(undefined, running() ? "steer" : undefined);
     });
-    input().addEventListener("input", autosize);
+    $("#queue-btn").addEventListener("click", () => { if (input().value.trim() || S.pending.length) submit(undefined, "queue"); input().focus(); });
+    input().addEventListener("input", () => {
+      autosize();
+      if (D.state === "listening") { D.frozen = true; finishDictation(false); }   // typing takes over
+    });
+    $("#dictate").addEventListener("click", () => { toggleDictation(); input().focus(); });
+    initDictation();
     input().addEventListener("keydown", (e) => {
       const m = slashMatches();
       if (m.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -1181,10 +1326,22 @@
         runSlash(m[slashSel].cmd);
         return;
       }
+      // while Kopernikus works: Enter sends now (it reads the message right away),
+      // Tab queues it for when it is done
+      if (e.key === "Tab" && !e.shiftKey && running() && input().value.trim()) {
+        e.preventDefault();
+        submit(undefined, "queue");
+        return;
+      }
+      if (D.state !== "idle" && (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey))) {
+        e.preventDefault();
+        if (e.key === "Escape") cancelDictation(); else finishDictation(true);
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        if (!input().value.trim()) return;
-        submit(undefined, running() ? ((e.metaKey || e.ctrlKey) ? "steer" : "queue") : "auto");
+        if (!input().value.trim() && !S.pending.length) return;
+        submit(undefined, running() ? "steer" : "auto");
       }
     });
     $("#mode").addEventListener("click", openModeMenu);

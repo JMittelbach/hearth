@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, config, dialects, explorer, gitops, latex, models, platform_util, sandbox, terminal
+from . import (__version__, config, dialects, dictation, explorer, gitops, latex, models,
+               platform_util, sandbox, terminal)
 from .agent import Busy, Hub, NotFound
 from .engine import Engine, model_capabilities
 
@@ -62,6 +63,10 @@ ROUTES = [
     ("PATCH", r"/api/agents/(\w+)", "update_agent"),
     ("DELETE", r"/api/agents/(\w+)", "delete_agent"),
     ("POST", r"/api/agents/(\w+)/run", "run_agent"),
+    ("GET", r"/api/dictation", "dictation_status"),
+    ("POST", r"/api/dictation", "dictation_start"),
+    ("GET", r"/api/dictation/(\w+)", "dictation_state"),
+    ("POST", r"/api/dictation/(\w+)/stop", "dictation_stop"),
     ("GET", r"/api/sessions", "list_sessions"),
     ("POST", r"/api/sessions", "create_session"),
     ("GET", r"/api/sessions/(\w+)", "get_session"),
@@ -661,6 +666,33 @@ class Handler(BaseHTTPRequestHandler):
         self._warm()
         self._json(s.meta(), 201)
 
+    # ------------------------------------------------------------------ dictation
+
+    def h_dictation_status(self):
+        self._json(dictation.status())
+
+    def h_dictation_start(self):
+        st = dictation.status()
+        if not st["available"]:
+            raise ValueError(st["reason"])
+        lang = str(self._body().get("lang") or self.server.cfg.get("dictation_language") or "")
+        try:
+            self._json(self.server.dictation.start(lang), 201)
+        except RuntimeError as e:
+            raise ValueError(str(e)) from e
+
+    def h_dictation_state(self, did):
+        try:
+            self._json(self.server.dictation.state(did))
+        except KeyError:
+            raise NotFound("No such dictation") from None
+
+    def h_dictation_stop(self, did):
+        try:
+            self._json(self.server.dictation.stop(did))
+        except KeyError:
+            raise NotFound("No such dictation") from None
+
     # ------------------------------------------------------------------ sessions
 
     def h_list_sessions(self):
@@ -731,8 +763,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.hub.queue_action(sid, qid, self._body().get("action", "")))
 
     def h_stop(self, sid):
-        self.hub.stop(sid)
-        self._json({"ok": True})
+        self._json({"ok": True, **self.hub.stop(sid)})
 
     def h_approve(self, sid):
         b = self._body()
@@ -769,7 +800,9 @@ class Handler(BaseHTTPRequestHandler):
                 send({"type": "sync", **snap})
                 seq = snap["seq"]
             elif not events:
-                self.wfile.write(b": ping\n\n")
+                # a visible ping: a page that stops getting them knows its connection died
+                # (a laptop that slept) and reconnects for a fresh snapshot
+                send({"type": "ping", "seq": seq})
             else:
                 for ev in events:
                     send(ev)
@@ -789,6 +822,7 @@ class Server(ThreadingHTTPServer):
         self.downloads.on_finish = self._download_finished
         self.engine.downloads = self.downloads
         self.hub = Hub(self.engine, cfg)
+        self.dictation = dictation.Dictation()
         super().__init__((cfg["host"], cfg["port"]), Handler)
         self.hub.start_scheduler()
 

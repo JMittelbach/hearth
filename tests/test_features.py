@@ -149,7 +149,7 @@ class QueueTest(HubCase):
         self.assertEqual(self.texts(s, "assistant"), ["First answer.", "Second answer."])
         self.assertEqual(s.queue, [])
 
-    def test_steer_is_delivered_at_the_next_step(self):
+    def test_steer_ends_the_current_reply_and_is_read_next(self):
         hub = self.hub([call("list_dir", path="."), "Answer to both."])
         s = hub.create(str(self.ws))
         s.settings["approval"] = "all"
@@ -161,7 +161,9 @@ class QueueTest(HubCase):
         self.wait_idle(hub, s.id)
         second = self.engine.calls[1]["messages"]
         self.assertEqual(second[-1], {"role": "user", "content": "also check tests"})
-        self.assertEqual(second[-2]["role"], "tool")
+        # the reply that was cut short never got to run its tool call
+        self.assertEqual(second[-2]["role"], "assistant")
+        self.assertFalse(any(it["type"] == "tool" for it in s.items))
         steered = [it for it in s.items if it["type"] == "user" and it.get("steered")]
         self.assertEqual(len(steered), 1)
         self.assertEqual(s.queue, [])

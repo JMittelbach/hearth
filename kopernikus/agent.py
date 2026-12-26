@@ -7,9 +7,9 @@ A session keeps two parallel histories:
 Every change to items is also published as an event on the session's channel.
 
 Sessions are chats (kind "chat") or agent runs (kind "agent"). Messages sent while a
-session is working wait in its queue. "Send now" (steering) delivers a queued message
-at the next step boundary without stopping the run; otherwise the queue is sent one
-by one after the run finishes.
+session is working wait in its queue. "Send now" (steering) ends the current step (the
+model's reply, a command, an approval wait) and delivers the message next, without
+stopping the run; otherwise the queue is sent one by one after the run finishes.
 """
 import hashlib
 import json
@@ -303,6 +303,8 @@ def _changes(key: str) -> bool:
 class Run:
     def __init__(self, max_steps=None):
         self.stop = False
+        self.interrupt = False    # a message was sent now: the current step ends early
+        self.abandoned = False    # stopped by force: this run's thread no longer counts
         self.max_steps = max_steps
         self.outcome = None
         self.turn = None          # the user item that started the current turn
@@ -332,6 +334,16 @@ class Run:
             self.stop = True
             self._cond.notify_all()
 
+    def request_interrupt(self):
+        """End the current step (generation, command, approval) so that a message sent now
+        is read next; the run itself goes on."""
+        with self._cond:
+            self.interrupt = True
+            self._cond.notify_all()
+
+    def halted(self) -> bool:
+        return self.stop or self.interrupt or self.abandoned
+
     def decide(self, item_id: str, decision: str):
         with self._cond:
             self._decisions[item_id] = decision
@@ -339,8 +351,11 @@ class Run:
 
     def wait_decision(self, item_id: str) -> str:
         with self._cond:
-            self._cond.wait_for(lambda: item_id in self._decisions or self.stop)
-            return self._decisions.get(item_id, "stop")
+            self._cond.wait_for(lambda: item_id in self._decisions or self.stop
+                                or self.interrupt or self.abandoned)
+            if item_id in self._decisions:
+                return self._decisions[item_id]
+            return "interrupt" if self.interrupt and not self.stop else "stop"
 
 
 class Hub:
@@ -620,6 +635,8 @@ class Hub:
                     queued["files"] = attached
                 with ch.cond:
                     s.queue.append(queued)
+                if mode == "steer":
+                    run.request_interrupt()
         if queued is None:
             self._spawn(s, run, text, images, attached)
             return {"started": True}
@@ -642,16 +659,52 @@ class Hub:
                     s.queue.remove(item)
                 else:
                     item["steer"] = True
+                    self._runs[sid].request_interrupt()
         self._publish_queue(s)
         self._save(s)
         if action == "send" and not running:
             return self.send(sid, item["text"], attachments=_attachment_ids(item))
         return {"ok": True}
 
-    def stop(self, sid: str):
+    def stop(self, sid: str, wait: float = 3.0) -> dict:
+        """Stop a chat's run. Returns {"running": False} once nothing runs any more: a run
+        that has not ended after `wait` seconds (a step that does not listen) is let go, so
+        Stop always works."""
         run = self._runs.get(sid)
-        if run:
-            run.request_stop()
+        if run is None:
+            return {"running": False}
+        run.request_stop()
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            if self._runs.get(sid) is not run:
+                return {"running": False}
+            time.sleep(0.05)
+        self._abandon(sid, run)
+        return {"running": False, "forced": True}
+
+    def _abandon(self, sid: str, run: Run):
+        with self._lock:
+            if self._runs.get(sid) is not run:
+                return
+            run.abandoned = True
+            self._runs.pop(sid, None)
+        log.warning("run of %s did not stop in time; let go", sid)
+        s = self.get(sid)
+        ch = self.channel(sid)
+        if run.turn is not None:
+            self._patch(s, run.turn, ended=_now(), outcome="stopped")
+        self._add(s, {"type": "notice", "level": "warn",
+                      "text": "Stopped. The last step did not respond, so Kopernikus left it behind."})
+        with self._lock, ch.cond:
+            for q in s.queue:
+                q["steer"] = False
+        if s.kind == "agent":
+            s.status, s.finished = "stopped", _now()
+        s.updated = _now()
+        self._save(s)
+        self._set_run(s, run, state="idle", force=True)
+        self._publish_meta(s)
+        self._publish_queue(s)
 
     def approve(self, sid: str, item_id: str, decision: str):
         # deny: the user said no and gets the word (the turn ends, like Codex);
@@ -682,11 +735,13 @@ class Hub:
                 log.exception("compaction failed")
                 self._add(s, {"type": "notice", "level": "error", "text": f"Compaction failed: {e}"})
             finally:
-                self._save(s)
-                with self._lock:
-                    self._runs.pop(s.id, None)
-                self._set_run(s, run, state="idle")
-                self._publish_meta(s)
+                if not run.abandoned:   # stopped by force: _abandon tidied up already
+                    self._save(s)
+                    with self._lock:
+                        if self._runs.get(s.id) is run:
+                            self._runs.pop(s.id, None)
+                    self._set_run(s, run, state="idle")
+                    self._publish_meta(s)
 
         threading.Thread(target=work, daemon=True, name=f"compact-{sid}").start()
 
@@ -778,7 +833,9 @@ class Hub:
                 s.items.remove(item)
             ch.publish({"type": "remove", "id": item["id"]})
 
-    def _set_run(self, s, run: Run, **state):
+    def _set_run(self, s, run: Run, force=False, **state):
+        if run.abandoned and not force:
+            return                      # its thread lives on, but the chat has moved on
         ch = self.channel(s.id)
         with ch.cond:
             run.state = dict(state)
@@ -865,34 +922,42 @@ class Hub:
         finally:
             if slot:
                 self._agent_slot.release()
-            if run.turn is not None:
-                self._patch(s, run.turn, ended=_now(), outcome=outcome)
-            s.updated = _now()
-            if agent:
-                s.status, s.finished = outcome, _now()
-            ch = self.channel(s.id)
-            nxt = None
-            with self._lock:
+            if not run.abandoned:       # stopped by force: _abandon tidied up already
+                self._end_run(s, run, outcome, agent)
+
+    def _end_run(self, s: Session, run: Run, outcome: str, agent: bool):
+        """A run is over: record how it ended, then the next queued message or tidying."""
+        if run.turn is not None:
+            self._patch(s, run.turn, ended=_now(), outcome=outcome)
+        s.updated = _now()
+        if agent:
+            s.status, s.finished = outcome, _now()
+        ch = self.channel(s.id)
+        nxt = None
+        with self._lock:
+            if run.abandoned:       # stopped by force meanwhile: _abandon tidies up
+                return
+            if self._runs.get(s.id) is run:
                 self._runs.pop(s.id, None)
-                with ch.cond:
-                    if outcome != "done":
-                        for q in s.queue:
-                            q["steer"] = False
-                    elif s.queue:
-                        nxt = s.queue.pop(0)
-            self._save(s)
-            self._set_run(s, run, state="idle")
-            self._publish_meta(s)
-            self._publish_queue(s)
-            if agent:
-                self._agent_finished(s)
-            if nxt:
-                try:
-                    self.send(s.id, nxt["text"], attachments=_attachment_ids(nxt))
-                except Exception:  # noqa: BLE001
-                    log.exception("could not send queued message")
-            elif not agent and outcome in ("done", "declined", "stopped", "limit"):
-                self._after_turn(s, tidy=outcome == "done")
+            with ch.cond:
+                if outcome != "done":
+                    for q in s.queue:
+                        q["steer"] = False
+                elif s.queue:
+                    nxt = s.queue.pop(0)
+        self._save(s)
+        self._set_run(s, run, state="idle")
+        self._publish_meta(s)
+        self._publish_queue(s)
+        if agent:
+            self._agent_finished(s)
+        if nxt:
+            try:
+                self.send(s.id, nxt["text"], attachments=_attachment_ids(nxt))
+            except Exception:  # noqa: BLE001
+                log.exception("could not send queued message")
+        elif not agent and outcome in ("done", "declined", "stopped", "limit"):
+            self._after_turn(s, tidy=outcome == "done")
 
     def _with_attachments(self, s: Session, run, text: str, images, attached) -> str:
         """The model's text for a message: images described, files as text (files.py)."""
@@ -936,7 +1001,7 @@ class Hub:
                     self._set_run(s, run, state="running", phase="vision", n=n, of=len(images))
                 desc = self.engine.describe_images(
                     [str(self.attachment_path(s.id, img["id"]))], text,
-                    should_stop=(lambda: run.stop) if run is not None else None,
+                    should_stop=(lambda: run.stop or run.abandoned) if run is not None else None,
                     priority=1 if s.kind == "agent" else 0)
                 blocks.append(f'<image name="{img["name"]}" label="{label}">\n{desc}\n</image>')
             except Cancelled:
@@ -959,6 +1024,8 @@ class Hub:
     def _deliver_steered(self, s, run=None):
         ch = self.channel(s.id)
         with self._lock, ch.cond:
+            if run is not None:
+                run.interrupt = False
             steered = [q for q in s.queue if q.get("steer")]
             if steered:
                 s.queue = [q for q in s.queue if not q.get("steer")]
@@ -1008,6 +1075,8 @@ class Hub:
                 self._set_run(s, run, state="running", phase="prefill", done=done, total=total)
 
             def on_text(piece):
+                if run.abandoned:       # stopped by force: this thread's words go nowhere
+                    return
                 if not started[0]:
                     started[0] = True
                     self._set_run(s, run, state="running", phase="generate")
@@ -1027,7 +1096,7 @@ class Hub:
                      "effort": config.effort_of(s.settings),
                      "priority": prio, "shared_prefix": s.shared_prefix,
                      "compact_at": None if compacted else compact_at},
-                    on_text, lambda: run.stop)
+                    on_text, run.halted)
                 break
             except Cancelled:
                 self._remove(s, item)
@@ -1046,6 +1115,8 @@ class Hub:
                     return False
                 compacted = True
 
+        if run.abandoned:
+            raise Cancelled()
         raw = res["text"]
         d = dialects.BY_NAME.get(res.get("dialect") or "qwen", dialects.QWEN)
         step = {"role": "assistant", "content": raw}
@@ -1085,12 +1156,17 @@ class Hub:
 
     def _tool(self, s: Session, run: Run, ws: Workspace, call: dict):
         name, args = call.get("name"), call.get("arguments") or {}
+        if run.abandoned:
+            raise Cancelled()
         item = self._add(s, {"type": "tool", "name": name or "?", "args": args, "status": "pending"})
         key = json.dumps([name, args], sort_keys=True, default=str)
         ran = False
         if run.stop:
             result = ToolResult("Skipped: the user stopped the run.", ok=False)
             self._patch(s, item, status="denied", detail="Stopped")
+        elif run.interrupt:
+            result = ToolResult("Skipped: the user sent a new message, which comes next.", ok=False)
+            self._patch(s, item, status="denied", detail="Skipped: a new message came first")
         elif run.outcome == "declined":
             result = ToolResult("Skipped: the user declined an earlier step.", ok=False)
             self._patch(s, item, status="denied", detail="Skipped")
@@ -1112,12 +1188,12 @@ class Hub:
                 decision = self._ask(s, run, item, d["reasons"], d["allow_label"], preview)
                 if decision == "always" and d["allow_key"] and d["allow_key"] not in s.allowed:
                     s.allowed.append(d["allow_key"])
-                if decision in ("deny", "skip", "stop"):
+                if decision in ("deny", "skip", "stop", "interrupt"):
                     result = self._declined(s, run, item, decision)
                 sandbox = None          # the user saw this command and allowed it
             if result is None:
                 result = self._execute(s, run, ws, item, name, args, sandbox)
-                if result.display.get("sandbox_blocked") and not run.stop:
+                if result.display.get("sandbox_blocked") and not run.halted():
                     result = self._escalate(s, run, ws, item, name, args, sandbox, result)
                 ran = True
         if ran:
@@ -1152,15 +1228,20 @@ class Hub:
         elif decision == "skip":
             msg = ("The user declined this action. Do not repeat it or work around it. "
                    "Continue without it if you can; otherwise say what you wanted to do.")
+        elif decision == "interrupt":
+            msg = "Not run: the user sent a new message instead of answering. Read it first."
         else:
             msg = "Skipped: the user stopped the run."
-        self._patch(s, item, status="denied", detail="Stopped" if decision == "stop" else "Declined")
+        detail = {"stop": "Stopped", "interrupt": "Skipped: a new message came first"}.get(decision, "Declined")
+        self._patch(s, item, status="denied", detail=detail)
         return ToolResult(msg, ok=False)
 
     def _execute(self, s: Session, run: Run, ws: Workspace, item: dict, name, args, sandbox):
         self._patch(s, item, status="running")
         self._set_run(s, run, state="running", phase="tool", tool=name)
-        result = run_tool(ws, name, args, lambda: run.stop, sandbox=sandbox)
+        result = run_tool(ws, name, args, run.halted, sandbox=sandbox)
+        if run.abandoned:
+            raise Cancelled()
         self._patch(s, item, status="done" if result.ok else "error", **result.display)
         return result
 
@@ -1256,7 +1337,10 @@ class Hub:
         Automatic compaction leaves no trace in the chat; the activity line shows it."""
         prio = 1 if s.kind == "agent" else 0
         self._set_run(s, run, state="running", phase="compact")
-        plan = self._plan_compaction(s, list(s.messages), lambda: run.stop, prio, manual)
+        plan = self._plan_compaction(s, list(s.messages), lambda: run.stop or run.abandoned,
+                                     prio, manual)
+        if run.abandoned:
+            raise Cancelled()
         if plan is None:
             if manual:
                 self._add(s, {"type": "notice", "level": "info",

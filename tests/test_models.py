@@ -27,6 +27,22 @@ def fake_worker(script: str):
 
 
 class CatalogTest(unittest.TestCase):
+    def test_uncensored_models_only_when_asked_for(self):
+        unc = [m for m in models.CATALOG if m.get("uncensored")]
+        self.assertGreaterEqual(len(unc), 4)
+        for short in ("qwen4", "9b", "qwen3.6-35b", "qwen", "27b", "coder"):
+            self.assertFalse(models.entry(models.resolve(short, 48.0)).get("uncensored"), short)
+        self.assertEqual(models.resolve("qwen4-uncensored", 48.0),
+                         "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp")
+        self.assertEqual(models.resolve("9b uncensored", 48.0), "vanch007/Huihui-Qwen3.5-9B-abliterated-mlx-4bit")
+        self.assertTrue(models.entry(models.resolve("abliterated", 48.0)).get("uncensored"))
+        for mem in (8.0, 16.0, 48.0, 128.0):
+            self.assertFalse(models.entry(models.recommended(mem)).get("uncensored"), mem)
+        view = models.catalog_view(set(), 128.0)
+        self.assertTrue(any(m.get("uncensored") for m in view))
+        best = models.smarter(view, models.recommended(128.0))
+        self.assertFalse(best and models.entry(best).get("uncensored"))
+
     def test_what_fits_follows_the_memory(self):
         q4_3bit = models.entry("mlx-community/Qwen4-35B-A3B-3bit")
         q4_4bit = models.entry("mlx-community/Qwen4-35B-A3B-4bit")
@@ -499,8 +515,9 @@ class ModelsApiTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        self._old = (config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR)
+        self._old = (config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR, config.CONFIG_FILE)
         config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR = base, base / "sessions", base / "att"
+        config.CONFIG_FILE = base / "config.json"      # never the real settings
         engine = FakeEngine([])
         engine.model_id = "mlx-community/Qwen3.5-9B-4bit"
         engine.status = lambda: {"state": "ready", "model": engine.model_id}
@@ -522,7 +539,7 @@ class ModelsApiTest(unittest.TestCase):
         self.srv.downloads.stop_all()
         self.srv.shutdown()
         self.srv.server_close()
-        config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR = self._old
+        config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR, config.CONFIG_FILE = self._old
         self.tmp.cleanup()
 
     def call(self, method, path, body=None):

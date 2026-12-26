@@ -22,8 +22,9 @@ class ServerAccessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        self._old = (config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR)
+        self._old = (config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR, config.CONFIG_FILE)
         config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR = base, base / "sessions", base / "att"
+        config.CONFIG_FILE = base / "config.json"      # never the real settings
         engine = FakeEngine([])
         engine.status = lambda: {"state": "ready"}
         cfg = dict(config.DEFAULTS, notify=False, auto_title=False)
@@ -44,7 +45,7 @@ class ServerAccessTest(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown()
         self.srv.server_close()
-        config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR = self._old
+        config.HOME, config.SESSIONS_DIR, config.ATTACH_DIR, config.CONFIG_FILE = self._old
         self.tmp.cleanup()
 
     def req(self, method, path, headers=None, host=None):

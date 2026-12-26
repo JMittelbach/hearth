@@ -91,9 +91,19 @@ to start with a request. Type `/` for commands such as `/model`, `/effort`, `/mo
 
 ![Kopernikus in the terminal: tool steps as compact lines (read calc.py, ran the tests, the assertion error), the model's explanation, and an approval box asking "Apply this edit?" with the diff and the options Yes, Yes allow all edits in this chat, and No and tell Kopernikus what to do instead](docs/assets/terminal.png)
 
-While Kopernikus works, press Enter to queue a follow-up; it is sent when the turn
-ends. `⌘Enter` in the browser (`Ctrl+Enter` on Linux) or `Alt+Enter` in the terminal
-hands it to Kopernikus at its next step instead. `Esc` stops the turn.
+While Kopernikus works, press Enter to send a message right away: Kopernikus ends what
+it is doing (a reply, a command, an approval it waits for) and reads your message next.
+`Tab` queues it instead, to be sent when the turn ends; a queued message has its own
+*Send now*. In the terminal, Enter queues and `Alt+Enter` sends now. `Esc` stops the
+turn, every time: a step that does not respond within three seconds is left behind.
+
+On a Mac, the microphone button in the chat box takes dictation. Speak, and the words
+appear where the cursor is; click again or press Enter to finish, `Esc` to throw them
+away. macOS does the recognition, on the Mac itself for most languages. The first use
+builds a small helper app, *Kopernikus Dictation*, which asks once for the microphone
+and for speech recognition (it needs Apple's Command Line Tools). Dictation follows
+the Mac's language; set `dictation_language` (for example `de-DE`) in
+`~/.kopernikus/config.json` for another one.
 
 Drop images and files on the chat, or paste them (`Ctrl+V` in the terminal, where you
 can also drag a file in). The model looks at images and reads text, code, CSV, PDF,
@@ -238,6 +248,10 @@ kop pull qwen4 --use   # ... and switch to it
 | Qwen4 35B-A3B, 3 bit (new) | Alibaba | `qwen4-3bit` | 25.2 GB | 48 GB |
 | Qwen4 35B-A3B, 4 bit (new) | Alibaba | `qwen4-4bit` | 32.2 GB | 64 GB |
 | Qwen3.5 122B-A10B | Alibaba | `122b` | 69.6 GB | 128 GB |
+| Qwen3.5 9B Uncensored | huihui-ai | `9b-uncensored` | 6.0 GB | 16 GB |
+| Qwen3 8B Josiefied Uncensored | Gökdeniz Gülmez | `qwen3-josiefied` | 4.6 GB | 16 GB |
+| Qwen3.6 35B-A3B Uncensored | huihui-ai | `qwen3.6-35b-uncensored` | 20.4 GB | 36 GB |
+| Qwen4 35B-A3B Uncensored (new) | huihui-ai | `qwen4-uncensored` | 30.9 GB | 64 GB |
 | Ministral 3 3B | Mistral AI | `ministral-3b` | 2.8 GB | 16 GB |
 | Ministral 3 8B | Mistral AI | `ministral-8b` | 5.6 GB | 16 GB |
 | Ministral 3 14B | Mistral AI | `ministral-14b` | 8.5 GB | 24 GB |
@@ -260,6 +274,12 @@ kop pull qwen4 --use   # ... and switch to it
 | Granite 4.1 30B | IBM | `granite-30b` | 18.1 GB | 36 GB |
 | Llama 3.1 8B | Meta | `llama-8b` | 4.5 GB | 16 GB |
 | Llama 3.3 70B | Meta | `llama-70b` | 39.7 GB | 96 GB |
+
+The *Uncensored* models are community builds of Qwen with the refusals removed
+("abliterated"): they answer requests the original models decline, so what you do with
+them is up to you. Kopernikus marks them, never recommends them and picks one only when
+you ask for it by name (`kop pull qwen4-uncensored`). Each was checked against
+Kopernikus's MLX version without downloading it, but none was run with real weights yet.
 
 *Memory* is what a computer should have for the model to run well: on a Mac a model may
 use about three quarters of the memory, with an NVIDIA card the card's own memory counts.
